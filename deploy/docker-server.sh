@@ -13,7 +13,7 @@ ADDRESS="${2:-}"
 WEBSITE="${3:-}"
 cd "$(dirname "$0")/.."
 case "$MODE" in
-  demo) FILE=compose.demo.yaml ;;
+  demo) FILE=compose.demo.yaml ;;  # own settings (AI coach...): sudo bash setup.sh --settings-only first
   tournament) FILE=compose.yaml ;;
   *) echo "usage: sudo bash deploy/docker-server.sh demo|tournament [ADDRESS] [WEBSITE]"; exit 1 ;;
 esac
@@ -32,9 +32,16 @@ echo "== Settings"
   echo "EMBEDDED_IN=$WEBSITE"
 } > .env
 cat .env
+FILES=(-f "$FILE")
 if [ "$MODE" = tournament ]; then
   [ -f app/settings.toml ] || python3 app/tools/wizard.py --settings-only
+fi
+if [ -f app/settings.toml ]; then
   [ -f app/secrets.env ] || : > app/secrets.env
+  if [ "$MODE" = demo ]; then
+    echo "Using the demo settings in app/settings.toml"
+    FILES+=(-f deploy/compose.demo-settings.yaml)
+  fi
 fi
 
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
@@ -42,10 +49,10 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
 fi
 
 echo "== Starting (the first time it also downloads Toby 2, which takes a few minutes)"
-docker compose -f "$FILE" up -d --build
-docker compose -f "$FILE" logs toby | tail -3
+docker compose "${FILES[@]}" up -d --build
+docker compose "${FILES[@]}" logs toby | tail -3
 echo
 PAGE="http://<IP address of this server>"
 [ -n "$ADDRESS" ] && PAGE="https://$ADDRESS"
 echo "Done. The page: $PAGE"
-echo "Logs: docker compose -f $FILE logs -f app      Status: <page>/api/status"
+echo "Logs: docker compose ${FILES[*]} logs -f app      Status: <page>/api/status"

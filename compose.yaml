@@ -22,7 +22,8 @@ services:
     volumes:
       - toby:/opt/toby:ro
       - ./app/settings.toml:/app/settings.toml:ro
-      - ./app/secrets.env:/app/secrets.env:ro
+    # the API key as an environment variable (the file itself is readable only by its owner)
+    env_file: [./app/secrets.env]
   caddy:
     image: caddy:2
     restart: unless-stopped

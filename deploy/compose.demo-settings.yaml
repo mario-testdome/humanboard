@@ -1,0 +1,9 @@
+# Added to compose.demo.yaml when the demo has its own settings (title, language, AI coach): app/settings.toml from
+# bash setup.sh --settings-only, and the API key from app/secrets.env (passed in as an environment variable).
+# deploy/docker-server.sh adds it by itself when app/settings.toml exists; by hand:
+#   docker compose -f compose.demo.yaml -f deploy/compose.demo-settings.yaml up -d --build
+services:
+  app:
+    volumes:
+      - ./app/settings.toml:/app/settings.toml:ro
+    env_file: [./app/secrets.env]

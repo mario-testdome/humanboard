@@ -4,7 +4,7 @@
 # By hand:  a .env file here with DOMAIN=demo.example.org (or :80 for plain HTTP at the IP address) and, if the
 #           page is embedded, EMBEDDED_IN=https://example.org;  then  docker compose -f compose.demo.yaml up -d --build
 # Toby 2 is downloaded on the first start into the volume "toby" (checked against its manifest).
-# Own settings (title, language, AI coach): uncomment the settings.toml and secrets.env lines.
+# Own settings (title, language, AI coach): bash setup.sh --settings-only, then add -f deploy/compose.demo-settings.yaml.
 services:
   toby:
     build: {context: ., target: demo}
@@ -22,8 +22,6 @@ services:
       toby: {condition: service_completed_successfully}
     volumes:
       - toby:/opt/toby:ro
-      # - ./app/settings.toml:/app/settings.toml:ro
-      # - ./app/secrets.env:/app/secrets.env:ro
   caddy:
     image: caddy:2
     restart: unless-stopped
