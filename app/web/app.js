@@ -753,7 +753,7 @@ function showBubble(html, x, y) {
 // Always the same row, with "…" for what is still being computed, so nothing under it moves when results arrive.
 function chancesHtml(a, sfOnly) {
   const tb = a && a.toby, s = a && a.sf, wait = `<b class="wait" title="${esc(tx("analysing"))}">…</b>`;
-  if (sfOnly) return `<span class="muted">${esc(tx("lineSfOnly"))}</span><span class="ev">${s ? fmtEval(s) : "…"}</span>`;
+  if (sfOnly) return `<span class="ev">${s ? fmtEval(s) : "…"}</span>`;  // a viewer's line: the engine's score only
   const v = (i) => (tb ? `<b>${pct(tb.wdl[i])}</b>` : wait);
   return `<span>${esc(tx("white"))} ${v(0)}</span><span>${esc(tx("draw"))} ${v(1)}</span><span>${esc(tx("black"))} ${v(2)}</span>` +
     `<span class="ev">${s ? fmtEval(s) : "…"}</span>`;
