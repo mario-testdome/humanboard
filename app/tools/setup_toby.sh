@@ -21,7 +21,9 @@ SF="$DEST/Toby/stockfish/stockfish"
 chmod +x "$TOBY" "$SF"
 echo "Toby: $TOBY"; echo "Stockfish: $SF"
 # handshake: the engine must answer uciok (the first start takes a few seconds)
-if printf 'uci\nquit\n' | timeout 120 "$TOBY" | grep -q '^uciok'; then
+# (read all of its output first: grep -q would close the pipe early and Toby would fail on a broken pipe)
+OUT="$(printf 'uci\nquit\n' | timeout 120 "$TOBY" 2>&1 || true)"
+if grep -q '^uciok' <<< "$OUT"; then
   echo "Toby answers. If you did not use /opt/toby, set path under [advanced.toby] and [advanced.stockfish] in settings.toml."
 else
   echo "Toby did not answer; needs Linux x86-64 with glibc 2.35+ (Ubuntu 22.04 or newer)"; exit 1
