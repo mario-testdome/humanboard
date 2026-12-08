@@ -3,6 +3,7 @@
 !app/humanboard/**
 !app/prompts/**
 !app/web/**
+!app/tools/get_toby.py
 !app/demo/**
 !app/settings-demo.example.toml
 **/__pycache__

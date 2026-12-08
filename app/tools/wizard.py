@@ -374,11 +374,19 @@ def ensure_toby(cfg):
     if os.path.isfile(cfg["toby"]["path"]):
         say(f"Toby is installed ({cfg['toby']['path']}).")
         return
-    say("\nToby 2 is not installed yet. Download Toby-linux-light from https://toby.tribychess.org and copy the zip")
-    say("to this server (for example with scp or WinSCP into your home folder).")
-    z = ask("Path of the Toby zip", find_toby_zip(), lambda a: None if os.path.isfile(a) else "No such file.")
-    sha = ask("Its SHA-256 from toby_manifest.json on the Toby site (Enter: skip the check)", "")
-    run(["bash", str(APP / "tools" / "setup_toby.sh"), z] + ([sha] if sha else []))
+    say("\nToby 2 is not installed yet.")
+    z = find_toby_zip()
+    if z:
+        say(f"Found {z}.")
+    if not z or not yes("Install it from this zip?"):
+        if yes("Download Toby 2 from https://toby.tribychess.org now (about 700 MB)?"):
+            z = ""
+        else:
+            z = ask("Path of a Toby-linux-light zip on this server", z,
+                    lambda a: None if os.path.isfile(a) else "No such file.")
+    # checked against the SHA-256 in Toby's manifest
+    run(["python3", str(APP / "tools" / "get_toby.py")] + (["--zip", z] if z else [])
+        + ["--dest", os.path.dirname(os.path.dirname(cfg["toby"]["path"]))])
 
 
 def service_text():

@@ -1,8 +1,8 @@
 # Two images from one file (see docs/install.md, "Docker"):
 #   --target tournament   a live broadcast of your tournament (compose.yaml)
 #   --target demo         the demo: New Zagreb Classic 2026 games replayed with their analysis (compose.demo.yaml)
-# Toby (with its Stockfish) is not in the images: download Toby-linux-light from https://toby.tribychess.org, unzip
-# it on the host (e.g. /opt/toby, bash app/tools/setup_toby.sh) and mount it read-only.
+# Toby (with its Stockfish) is not in the images: the compose files' "toby" service downloads it from
+# https://toby.tribychess.org on the first start (tools/get_toby.py) into a volume mounted at /opt/toby.
 FROM python:3.12-slim-bookworm AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
@@ -13,6 +13,7 @@ RUN pip install --no-cache-dir -r requirements.lock
 COPY app/humanboard ./humanboard
 COPY app/prompts ./prompts
 COPY app/web ./web
+COPY app/tools/get_toby.py ./tools/
 RUN mkdir -p /app/logs && chown humanboard /app/logs
 USER humanboard
 EXPOSE 8080

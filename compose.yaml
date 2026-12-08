@@ -1,15 +1,26 @@
 # A live broadcast of your tournament in Docker: HumanBoard + Caddy for HTTPS (docs/install.md, "Docker").
-# Before:  Toby unzipped on the host in /opt/toby;  app/settings.toml (bash setup.sh --settings-only);
-#          app/secrets.env (may be empty);  a .env file here with DOMAIN=live.example.org and, if the page is
-#          embedded, EMBEDDED_IN=https://example.org
-# Start:   docker compose up -d --build
+# Easiest:  sudo bash deploy/docker-server.sh tournament [address] [website]
+# By hand:  app/settings.toml (bash setup.sh --settings-only);  app/secrets.env (may be empty);  a .env file here
+#           with DOMAIN=live.example.org (or :80 for plain HTTP at the IP address) and, if the page is embedded,
+#           EMBEDDED_IN=https://example.org;  then  docker compose up -d --build
+# Toby 2 is downloaded on the first start into the volume "toby" (checked against its manifest).
 services:
+  toby:
+    build: {context: ., target: tournament}
+    image: humanboard:tournament
+    user: root
+    command: ["python", "tools/get_toby.py", "--dest", "/opt/toby"]
+    environment: [TOBY_SITE]  # optional: a mirror of the Toby site
+    volumes:
+      - toby:/opt/toby
   app:
     build: {context: ., target: tournament}
     image: humanboard:tournament
     restart: unless-stopped
+    depends_on:
+      toby: {condition: service_completed_successfully}
     volumes:
-      - /opt/toby:/opt/toby:ro
+      - toby:/opt/toby:ro
       - ./app/settings.toml:/app/settings.toml:ro
       - ./app/secrets.env:/app/secrets.env:ro
   caddy:
@@ -17,11 +28,12 @@ services:
     restart: unless-stopped
     ports: ["80:80", "443:443"]
     environment:
-      DOMAIN: ${DOMAIN:?put DOMAIN=your.address in the .env file}
+      DOMAIN: ${DOMAIN:?put DOMAIN=your.address (or :80) in the .env file}
       EMBEDDED_IN: ${EMBEDDED_IN:-}
     volumes:
       - ./deploy/Caddyfile.docker:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
     depends_on: [app]
 volumes:
+  toby:
   caddy_data:
