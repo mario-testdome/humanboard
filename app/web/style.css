@@ -135,16 +135,18 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .ai-note { margin: 0; font-size: 14px; color: var(--muted); }
 .ai-tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--red); }
 .ai-when { font-size: 12px; color: var(--muted); }
-.ai-mark { font-weight: 700; white-space: nowrap; }
-.ai-mark.inaccuracy { color: #3b8fc4; }
-.ai-mark.mistake { color: #c98a00; }
-.ai-mark.blunder { color: var(--glyph-mistake); }
-.ai-mark.find { color: var(--glyph-find); }
+/* the last move's mark above the coach text: a colored banner for ??, ? and !, a quiet tag for ?! */
+.ai-flag { display: inline-block; margin-bottom: 6px; padding: 3px 10px; border-radius: 4px; font-size: 14px;
+  font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #fff; }
+.ai-flag.blunder { background: var(--glyph-mistake); }
+.ai-flag.mistake { background: #c98a00; }
+.ai-flag.find { background: var(--glyph-find); }
+.ai-flag.inaccuracy { background: none; padding: 0; font-size: 12px; color: #3b8fc4; }
 .ai-text { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink); }
 .ai-text b.san { font-weight: 700; white-space: nowrap; }
 /* the first sentence of an AI text: the coach's headline on its own line, a tap's verdict in bold */
 .ai-lead { font-weight: 700; }
-.ai-text .ai-lead { display: block; font-size: 16px; line-height: 1.35; margin-bottom: 3px; }
+.ai-text .ai-lead { display: block; font-size: 17px; line-height: 1.3; margin-bottom: 4px; }
 .gside { display: flex; flex-direction: column; }
 .moves { display: flex; flex-wrap: wrap; gap: 2px 4px; padding: 8px 10px; font-size: 14px; max-height: 32vh; overflow-y: auto; border-top: 1px solid var(--line); }
 .moves .n { color: var(--muted); margin-left: 4px; }

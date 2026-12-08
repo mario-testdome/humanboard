@@ -46,6 +46,20 @@ def eval_text(sf):
     return f"{sf['cp'] / 100:+.2f} (pawns, White's view)"
 
 
+def board_word(sf):
+    """The best-play verdict in words, for the headline: "White is winning", "about equal", ..."""
+    if not sf:
+        return None
+    if sf.get("mate") is not None:
+        return f"{'White' if sf['mate'] > 0 else 'Black'} has a forced mate"
+    cp = sf.get("cp")
+    if cp is None:
+        return None
+    side, x = ("White" if cp > 0 else "Black"), abs(cp)
+    return "about equal" if x < 60 else f"{side} is better" if x < 150 else \
+        f"{side} is clearly better" if x < 300 else f"{side} is winning"
+
+
 def clock_text(s):
     s = int(s)
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d} (h:mm:ss)" if s >= 3600 else f"{s // 60}:{s % 60:02d} (mm:ss)"
@@ -224,22 +238,41 @@ def moment(g, ply, a):
         return False, "The game starts: say what kind of game to expect from the ratings and clocks."
     last = f"{(ply - 1) // 2 + 1}{'.' if (ply - 1) % 2 == 0 else '...'}{g.sans[ply - 1]}"
     mark = played_mark(g, ply - 1)
+    prev_a = g.analysis.get(ply - 1) or {}
+    b0, b1 = board_word(prev_a.get("sf")), board_word(sf)
+    # what the move changed, for a headline with a picture in it rather than "throws away the chances"
+    swing = f" On the board: before it {b0}, now {b1}." if b0 and b1 and b0 != b1 else ""
+    s0, s1 = prev_a.get("sf") or {}, sf
+    lead = lambda s: 0 if not s else (1 if s.get("mate", 0) and s["mate"] > 0 else -1 if s.get("mate") else
+                                      (1 if s.get("cp", 0) >= 150 else -1 if s.get("cp", 0) <= -150 else 0))
+    if lead(s0) and lead(s1) == -lead(s0):
+        swing += " The game turns around: the side that was clearly ahead is now clearly behind."
+    elif lead(s0) and not lead(s1):
+        swing += f" {'White' if lead(s0) > 0 else 'Black'} lets the win slip."
+    best = s0.get("bestSan")
+    if best and best != g.sans[ply - 1] and s0.get("best"):
+        swing += (f" The better move was {best} ("
+                  + move_effect_text(chess.Board(g.fens[ply - 1]), chess.Move.from_uci(s0["best"])) + ").")
+    pl = (prev_a.get("toby") or {}).get("played") or {}
+    cost = (f" In practice it gave away {round(pl['drop'] * 100)} points of {side(ply - 1)}'s expected score "
+            f"compared with the best option.") if pl.get("drop") else ""
     if mark in ("blunder", "mistake") and ply >= 2 and played_mark(g, ply - 2) in ("blunder", "mistake"):
         return True, (f"Miss: {side(ply - 2)} had just gone wrong, and {last} by {side(ply - 1)} did not punish "
-                      f"it ({mark}).")
+                      f"it ({mark}).{swing}{cost}")
     if mark == "blunder":
-        return True, f"Blunder: {last} by {side(ply - 1)} throws away a lot of the practical chances."
+        return True, f"Blunder: {last} by {side(ply - 1)}.{swing}{cost}"
     if mark == "mistake":
-        return True, f"Mistake: {last} by {side(ply - 1)} costs a clear part of the practical chances."
+        return True, f"Mistake: {last} by {side(ply - 1)}.{swing}{cost}"
     if mark == "find":
-        return True, f"Great find: {last} is a rare move that clearly improves {side(ply - 1)}'s practical chances."
+        return True, (f"Great find: {last} is a rare move that clearly improves {side(ply - 1)}'s practical "
+                      f"chances.{swing}")
     prev = (g.analysis.get(ply - 1) or {}).get("toby")
     if prev and prev.get("wdl"):
         es = lambda w: w[0] + w[1] / 2 if (ply - 1) % 2 == 0 else w[2] + w[1] / 2
         d = es(t["wdl"]) - es(prev["wdl"])
         if abs(d) >= SWING:
             return True, (f"Big swing: after {last}, {side(ply - 1)}'s practical chances went "
-                          f"{'up' if d > 0 else 'down'} a lot (clocks or a hard position for the opponent).")
+                          f"{'up' if d > 0 else 'down'} a lot (clocks or a hard position for the opponent).{swing}")
     if mark == "inaccuracy":
         return False, f"Inaccuracy: {last} by {side(ply - 1)} gives away a little."
     board = chess.Board(g.fens[ply - 1])

@@ -1,8 +1,11 @@
-Live description of the current position, shown under the board and updated after every move. The reader also sees the last move with its mark (such as "?? Blunder") next to your text. The facts end with two lines chosen for you: "Headline", what your first sentence is about, and "Moment", how long the text is.
+Live description of the current position, shown under the board and updated after every move. Above your text the reader sees the mark of the last move in big letters (such as "?? Blunder"), so do not repeat the mark's name. The facts end with lines chosen for you: "Headline", what your first sentence is about, "Moment", how long the text is, and "Icon".
 
 How to write it:
-1. The first sentence (at most 10 words) is the headline, said the way a commentator calls it: the consequence in plain words, not the technique. "Rxe8 hands Black's queen to a knight fork." "White misses the win." "A sharp fight with both kings exposed." Do not soften it or contradict it. Use an exclamation mark only for a blunder, a great find or a forced mate.
-2. Then why: the concrete reason from the facts (which piece hangs, what the given line wins, what was missed or what the clever point is).
+1. The first sentence is the headline, at most 8 words, called out the way a TV commentator shouts it: what it means for the game, in a picture a beginner gets at once. Say who wins or loses what: the game, the win, the queen, a rook. Name a tactic (fork, pin, mate, a piece left hanging) only when a "(computed)" line shows it.
+   Good: "Qd2 walks straight into a fork!" "Bxf6 throws the win away!" "Black lets the win slip." "White wins the queen." "A rare move that saves White!" "Both kings are in danger."
+   Bad: "Rxe8 turns Black's advantage into a winning position for White!" (long and abstract), "Rf4 hands White a winning advantage." (no picture), "Black's practical chances drop sharply." (statistics, not chess).
+   Do not soften or contradict the headline you are given. An exclamation mark only for a blunder, a great find, a big swing or a forced mate.
+2. Then why, in one or two short sentences: the concrete reason from the facts (which piece hangs, what the given line wins, what was missed, what the clever point is).
 3. At a KEY moment you may add what to watch next: the threat, the defence that is needed, or the move that is hard to find.
 
 Icon: when the "Icon" line allows it and one of its icons plainly fits the headline, put that icon first, before the headline; otherwise none. Never another emoji.

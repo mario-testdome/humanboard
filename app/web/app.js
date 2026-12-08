@@ -185,6 +185,7 @@ function gameKeysSorted() {
 // best option the player had; ! for a move clearly better than what players of this rating usually manage here,
 // which few of them choose. Never from Stockfish.
 const MARK = { inaccuracy: "?!", mistake: "?", blunder: "??", find: "!" };
+const MARK_ICON = { blunder: "😱", mistake: "😬", find: "💡" };  // key moments only; an inaccuracy stays calm
 function playedTag(game, p) {
   const a = game.analysis[p], mv = game.moves[p];
   if (!a || !a.toby || !mv) return null;
@@ -470,10 +471,10 @@ function renderGame() {
   // one panel under the board: AI coach text or the "moves by rating" graph, whichever tab the viewer chose;
   // both are computed only on request, for the position on the board
   const after = inLine ? esc(tx("yourLineAt", { m: ps(node.san) }))
-    : ply > 0 ? esc(tx("afterMove", { m: `${Math.ceil(ply / 2)}.${ply % 2 ? "" : ".."} ${ps(f.moves[ply - 1].san)}` })) +
-      // the mark of the move the text is about, so the coach's headline and the move list agree at a glance
-      (tag ? ` <span class="ai-mark ${tag}">${MARK[tag]} ${esc(tx("mark_" + tag))}</span>` : "")
+    : ply > 0 ? esc(tx("afterMove", { m: `${Math.ceil(ply / 2)}.${ply % 2 ? "" : ".."} ${ps(f.moves[ply - 1].san)}` }))
     : esc(tx("startPos"));
+  // the mark of the move the text is about, called out above the coach's headline (the "goal!" of a broadcast)
+  const flag = tag ? `<div class="ai-flag ${tag}">${MARK_ICON[tag] ? MARK_ICON[tag] + " " : ""}${MARK[tag]} ${esc(tx("mark_" + tag))}</div>` : "";
   const tabs = `<div class="ai-head"><span class="ai-tabs">` +
     `<button class="ai-tab${G.tab === "coach" ? " on" : ""}" data-tab="coach">${esc(tx("tabCoach"))}</button>` +
     `<button class="ai-tab${G.tab === "rating" ? " on" : ""}" data-tab="rating">${esc(tx("tabRating"))}</button></span>` +
@@ -481,7 +482,7 @@ function renderGame() {
   const coach = a && a[llmKey()];
   let body;
   if (G.tab === "rating") body = byRatingHtml();
-  else if (coach && coach.text) body = `<p class="ai-text">${aiHtml(coach.text)}</p>`;
+  else if (coach && coach.text) body = flag + `<p class="ai-text">${aiHtml(coach.text)}</p>`;
   else if (over && !a) body = `<p class="ai-note">${esc(tx("gameOverShort"))}</p>`;
   else if (!a || !a.toby) body = `<p class="ai-note">${esc(tx("waitingAnalysis"))}</p>`;
   else body = `<p class="ai-note">${esc(G.coachNote[G.curFen] || tx("writing"))}</p>`;
