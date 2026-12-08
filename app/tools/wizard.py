@@ -343,7 +343,7 @@ def run(cmd, user=None, check=True):
     if user:
         cmd = ["runuser", "-u", user, "--"] + cmd
     say("$ " + " ".join(cmd))
-    return subprocess.run(cmd, check=check)
+    return subprocess.run(cmd, check=check, cwd=APP)  # in app/: python -m humanboard finds the package there
 
 
 def has_systemd():
