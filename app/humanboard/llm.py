@@ -177,8 +177,66 @@ def tactical_text(board):
     return "\n".join(lines)
 
 
-def facts(g, ply, a):
-    """Plain-text facts for the model: players, clocks, position, recent moves, engine line, human model."""
+KEY_WORDS, REGULAR_WORDS = 75, 35  # length of a coach text at a key moment and at a regular one
+SWING = 0.15  # a change in the mover's practical chances this big is a key moment even without a mark
+
+
+def played_mark(g, p):
+    """The mark (blunder, mistake, inaccuracy, find or None) of the move played at ply p, graded by features.grade."""
+    t = (g.analysis.get(p) or {}).get("toby") or {}
+    pl = t.get("played")
+    if not pl or p >= len(g.moves) or pl.get("uci") != g.moves[p]:
+        return None
+    return pl.get("mark") or ("find" if pl.get("find") else None)
+
+
+def moment(g, ply, a):
+    """What the coach text leads with, decided by code so that the text and the marks on the moves agree:
+    (key, headline). Key moments (mate, a marked move, a missed punishment, a big swing) get a longer text."""
+    sf, t = a.get("sf") or {}, a["toby"]
+    side = lambda p: "White" if p % 2 == 0 else "Black"
+    if sf.get("mate") is not None and abs(sf["mate"]) <= 5:
+        winner = "White" if sf["mate"] > 0 else "Black"
+        return True, f"{winner} has a forced mate in {abs(sf['mate'])}."
+    if ply == 0:
+        return False, "The game starts: say what kind of game to expect from the ratings and clocks."
+    last = f"{(ply - 1) // 2 + 1}{'.' if (ply - 1) % 2 == 0 else '...'}{g.sans[ply - 1]}"
+    mark = played_mark(g, ply - 1)
+    if mark in ("blunder", "mistake") and ply >= 2 and played_mark(g, ply - 2) in ("blunder", "mistake"):
+        return True, (f"Miss: {side(ply - 2)} had just gone wrong, and {last} by {side(ply - 1)} did not punish "
+                      f"it ({mark}).")
+    if mark == "blunder":
+        return True, f"Blunder: {last} by {side(ply - 1)} throws away a lot of the practical chances."
+    if mark == "mistake":
+        return True, f"Mistake: {last} by {side(ply - 1)} costs a clear part of the practical chances."
+    if mark == "find":
+        return True, f"Great find: {last} is a rare move that clearly improves {side(ply - 1)}'s practical chances."
+    prev = (g.analysis.get(ply - 1) or {}).get("toby")
+    if prev and prev.get("wdl"):
+        es = lambda w: w[0] + w[1] / 2 if (ply - 1) % 2 == 0 else w[2] + w[1] / 2
+        d = es(t["wdl"]) - es(prev["wdl"])
+        if abs(d) >= SWING:
+            return True, (f"Big swing: after {last}, {side(ply - 1)}'s practical chances went "
+                          f"{'up' if d > 0 else 'down'} a lot (clocks or a hard position for the opponent).")
+    if mark == "inaccuracy":
+        return False, f"Inaccuracy: {last} by {side(ply - 1)} gives away a little."
+    board = chess.Board(g.fens[ply - 1])
+    mv = chess.Move.from_uci(g.moves[ply - 1])
+    cap = board.piece_at(mv.to_square) if board.is_capture(mv) else None
+    if board.gives_check(mv):
+        return False, f"{last} gives check."
+    if cap is not None and cap.piece_type != chess.PAWN:
+        return False, f"{last} captures a {chess.piece_name(cap.piece_type)}."
+    wc, bc = g.clocks_before(ply)
+    clk = wc if ply % 2 == 0 else bc
+    if clk is not None and clk < 300:
+        return False, f"Time trouble: {side(ply)} has under five minutes left."
+    return False, "A quiet moment: say what the position is about (the plan, the danger, who is pressing)."
+
+
+def facts(g, ply, a, coach=True):
+    """Plain-text facts for the model: players, clocks, position, recent moves, engine line, human model; for the
+    coach text (coach=True) also the moment it leads with and its length."""
     sf, t = a.get("sf"), a["toby"]
     white_to_move = ply % 2 == 0
     mover = g.white if white_to_move else g.black
@@ -243,6 +301,20 @@ def facts(g, ply, a):
                      f"What players rated about {lv['strong']} choose: {fmt(lv['distStrong'])}. "
                      "(A move that stronger players choose much more often is a sign of skill; one they avoid is a habit of less experienced players.)")
     lines.append(f"Probability that the player to move makes a mistake now: {pct(t['mine'])}.")
+    if coach and ply > 0:
+        prev = (g.analysis.get(ply - 1) or {}).get("toby")
+        if prev and prev.get("wdl") and max(abs(x - y) for x, y in zip(prev["wdl"], t["wdl"])) >= 0.10:
+            w0 = prev["wdl"]
+            lines.append(f"The practical chances changed with the last move: before it White {pct(w0[0])} / draw "
+                         f"{pct(w0[1])} / Black {pct(w0[2])}.")
+        else:
+            lines.append("The practical chances hardly changed with the last move.")
+    if not coach:
+        return "\n".join(lines)
+    key, head = moment(g, ply, a)
+    lines.append(f"Headline (what the first sentence names): {head}")
+    lines.append(f"Moment: {'KEY' if key else 'REGULAR'}; length: at most "
+                 f"{KEY_WORDS if key else REGULAR_WORDS} words.")
     return "\n".join(lines)
 
 
@@ -302,6 +374,11 @@ def virtual_game(g, ply, line, a):
     return v
 
 
+def stage(lang):
+    """Where a coach text is kept in a position's analysis: llm (English), llm_<lang> (other languages)."""
+    return "llm" if lang == "en" else f"llm_{lang}"
+
+
 def template(g, ply, a):
     t, sf = a["toby"], a.get("sf")
     mover = "White" if ply % 2 == 0 else "Black"
@@ -337,6 +414,7 @@ class Describer:
         self.explain_system = common + (APP / "prompts" / "explain.txt").read_text(encoding="utf-8")
         self.position_system = common + (APP / "prompts" / "position.txt").read_text(encoding="utf-8")
         self.langs = cfg.get("_llm_lang") or {}  # interface language code -> language the texts are written in
+        self.page_langs = list(cfg.get("_langs") or ["en"])
         self.explain_cap = float(c.get("explain_daily_cap_usd", 5))
         self.spent_explain = {}  # date -> usd, on-request explanations (separate budget)
         self._session = None
@@ -357,27 +435,50 @@ class Describer:
     def today_spent(self):
         return self.spent.get(datetime.date.today().isoformat(), 0.0)
 
-    def in_lang(self, system, lang):
-        """The prompt for texts in the viewer's language (the prompts themselves are in English)."""
-        if not lang or lang == "en" or lang not in self.langs:
-            return system
-        return (system.rstrip() + f"\n\nWrite the answer in {self.langs[lang]}. Keep the moves exactly as given, "
-                "in standard algebraic notation with English piece letters (Nf3, Bxe5, O-O).\n")
+    def out_langs(self):
+        """Languages each text is written in, in one call: English first, then the page's other languages."""
+        return ["en"] + [c for c in self.page_langs if c != "en" and c in self.langs]
+
+    def with_langs(self, system):
+        """The prompt plus the answer format: one JSON object with the English text and faithful translations, so
+        the languages cannot contradict each other (and the facts are sent once)."""
+        others = [c for c in self.out_langs() if c != "en"]
+        keys = ", ".join(['"en" (English)'] + [f'"{c}" ({self.langs[c]}, a faithful translation of the English '
+                                               'text: same facts, same order, same moves)' for c in others])
+        return (system.rstrip() + f"\n\nAnswer with a JSON object only, with these keys: {keys}. Write the English "
+                "text first. Keep the moves exactly as given, in standard algebraic notation with English piece "
+                "letters (Nf3, Bxe5, O-O). In every language, use the everyday chess words of that language and "
+                "write the names of the sides (White, Black) with a capital letter.\n")
+
+    def split(self, text):
+        """{lang: text} from the model's JSON answer (a plain-text answer counts as English)."""
+        s = text.strip()
+        if s.startswith("```"):
+            s = s.strip("`").removeprefix("json").strip()
+        try:
+            d = json.loads(s)
+        except json.JSONDecodeError:
+            return {"en": text.strip()}
+        if not isinstance(d, dict):
+            return {"en": text.strip()}
+        return {k: str(v).strip() for k, v in d.items() if k in self.out_langs() and str(v).strip()}
 
     async def call(self, session, user, system=None):
         """One request; supports the Responses API (url ending in /responses) and Chat Completions."""
-        system = system or self.system
+        system = self.with_langs(system or self.system)
+        user += "\n\nAnswer with the JSON object described in the instructions."  # JSON mode wants "json" in the input
         responses = self.url.rstrip("/").endswith("/responses")
         max_tokens = int(self.cfg.get("max_tokens", 1500))
         effort = self.cfg.get("reasoning_effort")
         if responses:
-            body = {"model": self.model, "instructions": system, "input": user, "max_output_tokens": max_tokens}
+            body = {"model": self.model, "instructions": system, "input": user, "max_output_tokens": max_tokens,
+                    "text": {"format": {"type": "json_object"}}}
             if effort:
                 body["reasoning"] = {"effort": effort}
         else:
             body = {"model": self.model, "messages": [{"role": "system", "content": system},
                                                       {"role": "user", "content": user}],
-                    "max_completion_tokens": max_tokens}
+                    "max_completion_tokens": max_tokens, "response_format": {"type": "json_object"}}
             if effort:
                 body["reasoning_effort"] = effort
         headers = {"api-key": self.key} if self.azure else {"Authorization": f"Bearer {self.key}"}
@@ -404,6 +505,29 @@ class Describer:
         log.info("llm %d+%d tokens, $%.5f", tin, tout, cost)
         return text, cost
 
+    async def coach_texts(self, session, g, ply, a):
+        """The coach text of position ply of game g in every language: {lang: {source, text, usd?, ms}};
+        template sentences without a key, past the daily cap or when the call fails."""
+        t0 = time.time()
+        out = {}
+        if self.key and self.today_spent() < self.cap:
+            try:
+                text, cost = await self.call(session, facts(g, ply, a))
+                for i, (lang, s) in enumerate(self.split(text).items()):
+                    out[lang] = {"source": "llm", "text": s, **({"usd": round(cost, 5)} if i == 0 else {})}
+                self.stats["llm_done"] += 1
+            except Exception as e:
+                self.stats["llm_errors"] += 1
+                log.warning("llm call failed: %s", e)
+        for lang in self.out_langs():
+            if lang not in out:
+                out[lang] = {"source": "template", "text": template(g, ply, a)}
+                self.stats["llm_template"] += 1
+        ms = round((time.time() - t0) * 1000)
+        for res in out.values():
+            res["ms"] = ms
+        return out
+
     async def worker(self, idx):
         async with aiohttp.ClientSession() as session:
             while True:
@@ -416,67 +540,40 @@ class Describer:
                 a = g.analysis.get(ply)
                 if not a or a.get("fen") != job["fen"] or not a.get("toby") or a.get("llm"):
                     continue
-                t0 = time.time()
-                res = {"source": "template"}
-                if self.key and self.today_spent() < self.cap:
-                    try:
-                        text, cost = await self.call(session, facts(g, ply, a))
-                        res = {"source": "llm", "text": text, "usd": round(cost, 5)}
-                        self.stats["llm_done"] += 1
-                    except Exception as e:
-                        self.stats["llm_errors"] += 1
-                        log.warning("llm call failed: %s", e)
-                if res["source"] == "template":
-                    res["text"] = template(g, ply, a)
-                    self.stats["llm_template"] += 1
-                res["ms"] = round((time.time() - t0) * 1000)
+                out = await self.coach_texts(session, g, ply, a)
                 if g.fen_at(ply) != job["fen"]:
                     continue
-                a["llm"] = res
-                await self.publish("analysis", {"key": g.key, "ply": ply, "fen": job["fen"], "stage": "llm", "data": res})
+                for lang, res in out.items():
+                    a[stage(lang)] = res
+                    await self.publish("analysis", {"key": g.key, "ply": ply, "fen": job["fen"], "stage": stage(lang),
+                                                    "data": res})
 
     # ---- on request: the AI coach text of a position (a viewer has the AI coach tab open) --------
-    async def describe(self, g, ply, line, a, lang="en"):
-        """The coach text for a game position (line empty) or a position of a viewer's line.
-        Returns {source, text, usd?, ms}; a template sentence without a key or past the daily cap."""
-        v = virtual_game(g, ply, line, a)
-        n = ply + len(line)
-        t0 = time.time()
-        res = {"source": "template"}
-        if self.key and self.today_spent() < self.cap:
-            if self._session is None:
-                self._session = aiohttp.ClientSession()
-            try:
-                text, cost = await self.call(self._session, facts(v, n, a), self.in_lang(self.system, lang))
-                res = {"source": "llm", "text": text, "usd": round(cost, 5)}
-                self.stats["llm_done"] += 1
-            except Exception as e:
-                self.stats["llm_errors"] += 1
-                log.warning("llm call failed: %s", e)
-        if res["source"] == "template":
-            res["text"] = template(v, n, a)
-            self.stats["llm_template"] += 1
-        res["ms"] = round((time.time() - t0) * 1000)
-        return res
+    async def describe(self, g, ply, line, a):
+        """The coach text for a game position (line empty) or a position of a viewer's line, in every language:
+        {lang: {source, text, usd?, ms}}."""
+        if self._session is None:
+            self._session = aiohttp.ClientSession()
+        return await self.coach_texts(self._session, virtual_game(g, ply, line, a), ply + len(line), a)
 
     # ---- on request: a viewer tapped a candidate move ------------------------------------------
-    async def explain(self, g, ply, line, a, uci, sf_after, lang="en"):
-        """Two sentences about one candidate move. g/ply = branch point in the game, line = the viewer's own
-        moves after it (uci), a = {sf, toby} of the position, sf_after = Stockfish after the move (or None).
-        Returns (text, cost) or None when over the explain budget or without a key."""
+    async def explain(self, g, ply, line, a, uci, sf_after):
+        """Two sentences about one candidate move, in every language. g/ply = branch point in the game, line = the
+        viewer's own moves after it (uci), a = {sf, toby} of the position, sf_after = Stockfish after the move (or
+        None). Returns ({lang: text}, cost) or None when over the explain budget or without a key."""
         if not self.key or self.explain_spent() >= self.explain_cap:
             return None
         v = virtual_game(g, ply, line, a)
         n = ply + len(line)
         if uci is None:  # the viewer asked about the position itself (bar tap)
-            return await self._explain_call(facts(v, n, a) + "\n\n" + position_extra(v, n, a),
-                                            self.in_lang(self.position_system, lang))
+            return await self._explain_call(facts(v, n, a, coach=False) + "\n\n" + position_extra(v, n, a),
+                                            self.position_system)
         board = chess.Board(v.fens[n])
         mv = chess.Move.from_uci(uci)
         san = board.san(mv)
         t = a.get("toby") or {"moves": []}
         m = next((x for x in t["moves"] if x["uci"] == uci), None)
-        lines = [facts(v, n, a), "", f"The viewer tapped: {san}.", "What it does (computed): " + move_effect_text(board, mv)]
+        lines = [facts(v, n, a, coach=False), "", f"The viewer tapped: {san}.", "What it does (computed): " + move_effect_text(board, mv)]
         if m:
             s = f"Players at this level choose it {pct(m['p'])} of the time"
             if m.get("wdl"):
@@ -494,7 +591,7 @@ class Describer:
         if sf_after:
             board.push(mv)
             lines.append(f"After {san}, Stockfish gives {eval_text(sf_after)}, best line {numbered(board, sf_after['pv'][:8])}.")
-        return await self._explain_call("\n".join(lines), self.in_lang(self.explain_system, lang))
+        return await self._explain_call("\n".join(lines), self.explain_system)
 
     async def _explain_call(self, user, system):
         if self._session is None:
@@ -505,7 +602,7 @@ class Describer:
         self.spent[day] = self.spent.get(day, 0.0) - cost
         self.spent_explain[day] = self.spent_explain.get(day, 0.0) + cost
         self.stats["explain_done"] = self.stats.get("explain_done", 0) + 1
-        return text, cost
+        return self.split(text), cost
 
     def explain_spent(self):
         return self.spent_explain.get(datetime.date.today().isoformat(), 0.0)

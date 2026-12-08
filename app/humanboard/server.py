@@ -223,7 +223,7 @@ def make_app(cfg, tournament, pipeline, hub):
         skey = uci if lang == "en" else f"{uci}|{lang}"  # explanations are kept per language
         if skey in store:
             return web.json_response({"text": store[skey]})
-        ident = (fen, skey)
+        ident = (fen, uci)  # one call writes every language
         if ident not in inflight:
             client = client_ip(req)
             t, now = taps[client], time.time()
@@ -235,24 +235,25 @@ def make_app(cfg, tournament, pipeline, hub):
 
             async def write():
                 if pos:
-                    res = await llm.explain(g, ply, line, a, None, None, lang)
+                    res = await llm.explain(g, ply, line, a, None, None)
                 else:
                     sf_after = await pipeline.sf_after(g.moves[:ply] + line + [uci])
-                    res = await llm.explain(g, ply, line, a, uci, sf_after, lang)
+                    res = await llm.explain(g, ply, line, a, uci, sf_after)
                 if res is None:
                     return None
-                store[skey] = res[0]
+                for lg, text in res[0].items():  # every language comes from one call
+                    store[uci if lg == "en" else f"{uci}|{lg}"] = text
                 return res[0]
             inflight[ident] = asyncio.ensure_future(write())
             inflight[ident].add_done_callback(lambda _f: inflight.pop(ident, None))
         try:
-            text = await asyncio.shield(inflight[ident])
+            texts = await asyncio.shield(inflight[ident])
         except Exception as e:
             log.warning("explain failed: %s", e)
             return web.json_response({"error": True}, status=502)
-        if text is None:
+        if texts is None:
             return web.json_response({"budget": True}, status=503)
-        return web.json_response({"text": text})
+        return web.json_response({"text": texts.get(lang) or texts.get("en")})
 
     coach_calls = collections.defaultdict(collections.deque)  # client -> request times (LLM texts written)
     COACH_PER_HOUR = 120
@@ -296,7 +297,7 @@ def make_app(cfg, tournament, pipeline, hub):
         if demo and not line:  # demo: game positions only have the texts of its pack (no AI cost while it loops)
             from .llm import template
             return web.json_response({"source": "template", "text": template(g, ply, a)})
-        ident = ("coach", fen, lang)
+        ident = ("coach", fen)  # one call writes every language
         if ident not in inflight:
             client = client_ip(req)
             t, now = coach_calls[client], time.time()
@@ -315,19 +316,21 @@ def make_app(cfg, tournament, pipeline, hub):
                     lv = await pipeline.level(moves, own, min(2800, own + gap))
                     if lv:
                         a["toby"]["level"] = lv
-                res = await llm.describe(g, ply, line, a, lang)
-                a[stage] = res
-                if not line and g.fen_at(ply) == fen:
-                    await hub.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": stage, "data": res})
-                return res
+                out = await llm.describe(g, ply, line, a)
+                for lg, res in out.items():
+                    st = "llm" if lg == "en" else f"llm_{lg}"
+                    a[st] = res
+                    if not line and g.fen_at(ply) == fen:
+                        await hub.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": st, "data": res})
+                return out
             inflight[ident] = asyncio.ensure_future(write())
             inflight[ident].add_done_callback(lambda _f: inflight.pop(ident, None))
         try:
-            res = await asyncio.shield(inflight[ident])
+            out = await asyncio.shield(inflight[ident])
         except Exception as e:
             log.warning("coach failed: %s", e)
             return web.json_response({"error": True}, status=502)
-        return web.json_response(res)
+        return web.json_response(out.get(lang) or out["en"])
 
     @routes.post("/api/byrating")
     async def by_rating(req):

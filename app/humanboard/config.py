@@ -54,8 +54,9 @@ DEFAULTS = {
         # move is valued from that (at most reeval_max moves per position)
         "sf_check_min_p": 0.05, "reeval_gap": 0.08, "reeval_max": 2,
         # "!" for an unmarked move at least find_gain better than what players of this rating score in the
-        # position on average, and chosen by under find_max_prob of them
-        "find_gain": 0.03, "find_max_prob": 0.15,
+        # position on average, chosen by under find_max_prob of them, and played from half-move find_min_ply on
+        # (16 = from move 9: no "!" in the opening)
+        "find_gain": 0.03, "find_max_prob": 0.15, "find_min_ply": 16,
         # "↑" on a move players stronger by toby.stronger_gap choose at least this much more often (and 1.5 times)
         "stronger_gain": 0.05,
         # engine moves shown besides the best: within this much win% of it (Lichess curve), at most this many

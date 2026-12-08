@@ -62,6 +62,10 @@ def test_find_mark_for_a_rare_strong_move():
     s = toby_summary(parse_block(block), white_to_move=True, fcfg=FEATURES)
     f3 = next(m for m in s["moves"] if m["uci"] == "f2f3")
     assert f3["find"] and f3["cls"] == "good" and "mark" not in f3
+    grade(s, True, FEATURES, ply=FEATURES["find_min_ply"] - 1)  # in the opening: no "!"
+    assert not f3.get("find") and f3["cls"] == "good"
+    grade(s, True, FEATURES, ply=FEATURES["find_min_ply"])
+    assert f3["find"]
 
 
 def test_disagreement_with_stockfish_revalues_the_move_from_the_position_after_it():
@@ -551,3 +555,13 @@ def test_wizard_writes_demo_settings(tmp_path):
     v = dict(w.EXAMPLE, **w.DEMO, demo=True)
     cfg = config_mod.from_settings(tomllib.loads(w.render(v)))
     assert cfg["demo"] == {"enabled": True, "games": "demo/nzc2026.pgn"} and "broadcasts" not in cfg
+
+
+def test_one_ai_call_answers_in_every_language():
+    from humanboard.llm import Describer
+    d = Describer.__new__(Describer)
+    d.langs, d.page_langs = {"en": "English", "hr": "Croatian"}, ["en", "hr"]
+    assert d.out_langs() == ["en", "hr"] and '"hr" (Croatian' in d.with_langs("Task.")
+    assert d.split('```json\n{"en": "Blunder! Qxb7 drops the rook.", "hr": "Gruba pogreška!", "de": "x"}\n```') == \
+        {"en": "Blunder! Qxb7 drops the rook.", "hr": "Gruba pogreška!"}
+    assert d.split("Plain text.") == {"en": "Plain text."}

@@ -35,7 +35,7 @@ def toby_summary(raw, white_to_move, fcfg):
     return res
 
 
-def grade(res, white_to_move, fcfg):
+def grade(res, white_to_move, fcfg, ply=None):
     """Marks, arrow classes and minefield of a position's moves, on the scale of practical chances (what players
     of these ratings, with these clocks, score after the move), never on Stockfish's.
 
@@ -50,7 +50,8 @@ def grade(res, white_to_move, fcfg):
     best moves as an error). Before a played move keeps a ? or ??, the pipeline values the best option from the
     position after it as well (Pipeline.confirm_played), so both sides of the comparison are valued alike.
     "find" (!): no mark, clearly better (find_gain) than what players of this rating score here on average
-    (the position's value), and chosen by under find_max_prob of them. "tempting": a marked move that the
+    (the position's value), chosen by under find_max_prob of them, and not in the opening (ply, the position's
+    half-move number, at least find_min_ply: early on a rare good move is usually just preparation). "tempting": a marked move that the
     first instinct liked clearly more (tempting_gap) than the full calculation.
     Minefield (mine) = probability mass on ? and ?? moves, i.e. the chance the mover goes wrong."""
     pos_es = mover_es(res["wdl"], white_to_move)
@@ -76,7 +77,8 @@ def grade(res, white_to_move, fcfg):
             m["mark"] = mark
             if m.get("maia") is not None and m.get("p") is not None and m["maia"] - m["p"] >= fcfg.get("tempting_gap", 0.05):
                 m["tempting"] = True  # an instinctive move that fails
-        elif m["es"] - pos_es >= fcfg["find_gain"] and (m.get("p") or 0) < fcfg["find_max_prob"]:
+        elif m["es"] - pos_es >= fcfg["find_gain"] and (m.get("p") or 0) < fcfg["find_max_prob"] \
+                and (ply is None or ply >= fcfg.get("find_min_ply", 0)):
             m["find"] = True  # clearly better than players of this rating usually manage, and rarely chosen
         if m["cls"] == "mistake" and m is not pl:
             mine += m["p"]

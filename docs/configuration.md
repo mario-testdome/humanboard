@@ -211,6 +211,7 @@ much expected score it gives away compared with the best option the player had (
 | `marks` | `[0.05, 0.10, 0.15]` | Expected score given away for ?!, ? and ??. ?! gives a yellow arrow; ? and ?? give red arrows. |
 | `near_best_cp` | `30` | A move within this many centipawns of Stockfish's best move gets no mark. |
 | `find_gain`, `find_max_prob` | `0.03`, `0.15` | "!" for an unmarked move at least 3 points better than what players of this rating score in the position on average, and chosen by fewer than 15 % of them. |
+| `find_min_ply` | `16` | No "!" before this half-move (16 = from move 9): in the opening a rare good move is usually just preparation. |
 | `stronger_gain` | `0.05` | "↑" on a move that stronger players choose at least 5 points and 1.5 times more often. |
 | `sf_check_min_p` | `0.05` | Moves chosen by at least 5 % of players get their own Stockfish search. |
 | `reeval_gap` | `0.08` | Where that search and Toby disagree about a move by at least this much, Toby computes the position after the move. |

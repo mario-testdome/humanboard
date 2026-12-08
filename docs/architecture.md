@@ -201,7 +201,7 @@ shared by all viewers.
 | `POST /api/sub` | `{id, rows, follow, game, view}`: what a client shows |
 | `POST /api/line` | `{key, ply, moves}`: Stockfish and Toby for a viewer's own line (up to 40 moves) |
 | `POST /api/byrating` | `{key, ply, moves}`: move distributions for ratings 1000 to 2800 (cached per position) |
-| `POST /api/coach` | `{key, ply, moves, lang}`: the AI coach text (kept per position and language, shared by all viewers) |
+| `POST /api/coach` | `{key, ply, moves, lang}`: the AI coach text (one call writes every language; kept per position and language, shared by all viewers) |
 | `POST /api/explain` | `{key, ply, moves, uci, lang}`: two sentences on a tapped move; `uci: "position"` for the bar |
 
 Limits per viewer address: 120 coach texts and 30 explanations per hour. AI texts are written once per position
@@ -220,11 +220,20 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   - move qualities;
   - simple tactical facts (loose and pinned pieces, passed pawns, checks, captures);
   - for a likely move that is a mistake, Stockfish's refutation;
-  - what stronger players choose.
+  - what stronger players choose;
+  - for the coach text, the moment it leads with, chosen by the program (`llm.moment`) so the text agrees with the
+    marks on the moves: a forced mate, a missed punishment, a blunder, a mistake, a great find, a big swing in the
+    practical chances (key moments, up to 75 words), or an inaccuracy, check, capture, time trouble or a quiet
+    position (regular moments, up to 35 words); and whether the practical chances changed with the last move.
+- **Style.** Like a commentator: the first sentence (at most 10 words) is the news, the explanation follows. The
+  practical chances are mentioned only when they changed or when the board and the practical chances disagree. A
+  tap on the bar starts with a verdict on both numbers, a tap on an arrow with a 1 to 3 word verdict ("Trap.").
+  The widget shows the last move's mark ("?? Blunder") above the coach text.
 - **Output.** There is no validator. If the API fails, there is no key, or the daily cap is reached, a template
   sentence is shown instead.
-- **Languages.** The prompts are in English. For other interface languages, the model is asked to answer in that
-  language and keep the moves in English notation.
+- **Languages.** The prompts are in English. One call returns a JSON object with the English text and a faithful
+  translation into each other interface language (moves stay in English notation), so the languages never
+  contradict each other and the facts are sent once.
 
 ## Demo mode
 
@@ -251,7 +260,8 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   - `python -m humanboard.demo build` runs the real pipeline on every position (about 20 minutes for the eight
     games on 16 cores);
   - `python -m humanboard.demo ai [--limit-usd 10] [--explanations]` adds the coach texts (and optionally the
-    explanations of tapped moves). It is resumable and saves every 100 texts. The eight games, in English and
+    explanations of tapped moves); `--redo` writes every text again after a prompt change (an old text is replaced
+    only when the new one is written). It is resumable and saves every 100 calls. The eight games, in English and
     Croatian, cost about $7 (December 2026).
 
 ## Widget

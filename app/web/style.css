@@ -135,6 +135,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .ai-note { margin: 0; font-size: 14px; color: var(--muted); }
 .ai-tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--red); }
 .ai-when { font-size: 12px; color: var(--muted); }
+.ai-mark { font-weight: 700; white-space: nowrap; }
+.ai-mark.inaccuracy { color: #3b8fc4; }
+.ai-mark.mistake { color: #c98a00; }
+.ai-mark.blunder { color: var(--glyph-mistake); }
+.ai-mark.find { color: var(--glyph-find); }
 .ai-text { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink); }
 .ai-text b.san { font-weight: 700; white-space: nowrap; }
 .gside { display: flex; flex-direction: column; }

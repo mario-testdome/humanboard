@@ -431,7 +431,7 @@ class Pipeline:
                 res["sfCheck"], res["reeval"] = checks, reeval
                 update_cp_loss(res, sfa, checks, wtm)
                 apply_reeval(res, reeval, wtm)
-                grade(res, wtm, fcfg)
+                grade(res, wtm, fcfg, ply)
                 if level_task and level is None:
                     level = await level_task
                 if level:
@@ -486,7 +486,7 @@ class Pipeline:
             cpl = max(0, (s0["cp"] - s1["cp"]) if wtm else (s1["cp"] - s0["cp"]))
         set_played(t, g.moves[ply], g.sans[ply], tn["wdl"], wtm, cpl)
         fcfg = self.cfg["features"]
-        grade(t, wtm, fcfg)
+        grade(t, wtm, fcfg, ply)
         if t.get("level"):
             mark_stronger(t, fcfg["stronger_gain"])
         return t if t["played"]["es"] != before else None
@@ -510,7 +510,7 @@ class Pipeline:
             return False
         t.setdefault("reeval", {})[best["uci"]] = [round(x, 4) for x in r]
         apply_reeval(t, {best["uci"]: r}, wtm)
-        grade(t, wtm, fcfg)
+        grade(t, wtm, fcfg, ply)
         if t.get("level"):
             mark_stronger(t, fcfg["stronger_gain"])
         return True

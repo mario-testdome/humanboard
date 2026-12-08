@@ -464,7 +464,10 @@ function renderGame() {
   // one panel under the board: AI coach text or the "moves by rating" graph, whichever tab the viewer chose;
   // both are computed only on request, for the position on the board
   const after = inLine ? esc(tx("yourLineAt", { m: ps(node.san) }))
-    : ply > 0 ? esc(tx("afterMove", { m: `${Math.ceil(ply / 2)}.${ply % 2 ? "" : ".."} ${ps(f.moves[ply - 1].san)}` })) : esc(tx("startPos"));
+    : ply > 0 ? esc(tx("afterMove", { m: `${Math.ceil(ply / 2)}.${ply % 2 ? "" : ".."} ${ps(f.moves[ply - 1].san)}` })) +
+      // the mark of the move the text is about, so the coach's headline and the move list agree at a glance
+      (tag ? ` <span class="ai-mark ${tag}">${MARK[tag]} ${esc(tx("mark_" + tag))}</span>` : "")
+    : esc(tx("startPos"));
   const tabs = `<div class="ai-head"><span class="ai-tabs">` +
     `<button class="ai-tab${G.tab === "coach" ? " on" : ""}" data-tab="coach">${esc(tx("tabCoach"))}</button>` +
     `<button class="ai-tab${G.tab === "rating" ? " on" : ""}" data-tab="rating">${esc(tx("tabRating"))}</button></span>` +

@@ -348,11 +348,11 @@ def tappable(a, ply, fcfg):
     return out
 
 
-async def ai_async(cfg, games_path, limit_usd, explanations):
+async def ai_async(cfg, games_path, limit_usd, explanations, redo=False):
     """Write the AI coach texts of every demo position (and with explanations also the texts of a tap on the bar and
     on each arrow) in every interface language into the pack, so the demo never pays for them. Resumable: texts
-    already in the pack are kept; the pack is saved every 100 texts. Stops at limit_usd."""
-    from .llm import Describer
+    already in the pack are kept (redo: written again); the pack is saved every 100 calls. Stops at limit_usd."""
+    from .llm import Describer, stage
     from .pipeline import Pipeline
 
     async def publish(event, data):
@@ -370,7 +370,7 @@ async def ai_async(cfg, games_path, limit_usd, explanations):
         sys.exit("No API key for the AI coach (app/secrets.env).")
     workers = [asyncio.create_task(p.sf_worker(i)) for i in range(cfg["_derived"]["stockfish_instances"])] \
         if explanations else []
-    langs = list(cfg["_langs"])
+    langs = ["en"] + [l for l in cfg["_langs"] if l != "en"]
     spent = lambda: llm.today_spent() + llm.explain_spent()
     sem, state = asyncio.Semaphore(6), {"n": 0, "stop": False}
     t0 = time.time()
@@ -379,7 +379,8 @@ async def ai_async(cfg, games_path, limit_usd, explanations):
         with gzip.open(pp, "wt", encoding="utf-8", compresslevel=9) as f:
             json.dump(pack, f, separators=(",", ":"))
 
-    async def one(g, ply, a, lang, uci=None, kind="coach"):
+    async def one(g, ply, a, uci=None):
+        """One call writes the text in every language: the coach text (uci None) or a tap explanation."""
         async with sem:
             if state["stop"]:
                 return
@@ -387,28 +388,28 @@ async def ai_async(cfg, games_path, limit_usd, explanations):
                 state["stop"] = True
                 log.warning("limit of $%.2f reached; stopping (run again to continue)", limit_usd)
                 return
-            if kind == "coach":
-                stage = "llm" if lang == "en" else f"llm_{lang}"
-                res = await llm.describe(g, ply, [], a, lang)
-                if res.get("source") != "llm":
-                    return
-                a[stage] = res
+            if uci is None:
+                out = await llm.describe(g, ply, [], a)
+                for lang, res in out.items():
+                    if res.get("source") == "llm":
+                        a[stage(lang)] = res
             else:
                 sf_after = None
                 if uci != "position":
                     sf_after = await p.sf_after(g.moves[:ply] + [uci])
                 try:
-                    res = await llm.explain(g, ply, [], a, None if uci == "position" else uci, sf_after, lang)
+                    res = await llm.explain(g, ply, [], a, None if uci == "position" else uci, sf_after)
                 except Exception as e:
                     log.warning("explanation failed: %s", e)
                     return
                 if not res:
                     return
-                a.setdefault("explain", {})[uci if lang == "en" else f"{uci}|{lang}"] = res[0]
+                for lang, text in res[0].items():
+                    a.setdefault("explain", {})[uci if lang == "en" else f"{uci}|{lang}"] = text
             state["n"] += 1
             if state["n"] % 100 == 0:
                 save()
-                log.info("%d texts, $%.2f, %.0f s", state["n"], spent(), time.time() - t0)
+                log.info("%d calls, $%.2f, %.0f s", state["n"], spent(), time.time() - t0)
 
     jobs = []
     for pg in pack["games"]:
@@ -417,21 +418,21 @@ async def ai_async(cfg, games_path, limit_usd, explanations):
         g.move_at = None
         g.analysis = rg.store  # the same dicts as in the pack: texts land in the pack
         for ply, a in sorted(rg.store.items()):
-            for lang in langs:
-                if not a.get("llm" if lang == "en" else f"llm_{lang}"):
-                    jobs.append(one(g, ply, a, lang))
-                if explanations:
-                    have = a.get("explain") or {}
-                    for uci in ["position"] + tappable(a, ply, cfg["features"]):
-                        if (uci if lang == "en" else f"{uci}|{lang}") not in have:
-                            jobs.append(one(g, ply, a, lang, uci, "explain"))
-    log.info("%d texts to write in %s", len(jobs), ", ".join(langs))
+            # redo overwrites a text only when the new one is written, so a run stopped by the limit keeps the rest
+            if redo or any(not a.get(stage(lang)) for lang in langs):
+                jobs.append(one(g, ply, a))
+            if explanations:
+                have = {} if redo else (a.get("explain") or {})
+                for uci in ["position"] + tappable(a, ply, cfg["features"]):
+                    if any((uci if lang == "en" else f"{uci}|{lang}") not in have for lang in langs):
+                        jobs.append(one(g, ply, a, uci))
+    log.info("%d calls to make (each writes %s)", len(jobs), ", ".join(langs))
     await asyncio.gather(*jobs)
     await p.stop(workers)
     if llm._session is not None:
         await llm._session.close()
     save()
-    log.info("done: %d texts, $%.2f, %.0f s; pack %s (%.1f MB)", state["n"], spent(), time.time() - t0, pp,
+    log.info("done: %d calls, $%.2f, %.0f s; pack %s (%.1f MB)", state["n"], spent(), time.time() - t0, pp,
              pp.stat().st_size / 1e6)
 
 
@@ -446,6 +447,7 @@ def main():
     ap.add_argument("--limit-usd", type=float, default=10.0, help="ai: stop after spending this much (default 10)")
     ap.add_argument("--explanations", action="store_true",
                     help="ai: also the texts of a tap on the bar and on every arrow (several times the cost)")
+    ap.add_argument("--redo", action="store_true", help="ai: write every text again (after a prompt change)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
@@ -464,7 +466,7 @@ def main():
             print(f"No analysis pack yet ({pack_path(games)}): run  python -m humanboard.demo build  first",
                   file=sys.stderr)
             sys.exit(2)
-        asyncio.run(ai_async(cfg, games, a.limit_usd, a.explanations))
+        asyncio.run(ai_async(cfg, games, a.limit_usd, a.explanations, a.redo))
 
 
 if __name__ == "__main__":
