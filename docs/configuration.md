@@ -146,8 +146,8 @@ that make the precomputed results appear as on a live server, each a `[min, max]
 (`[1, 2]`, Stockfish after the move), `toby_delay` (`[2, 5]`, Toby after Stockfish), `ai_delay` (`[2, 4]`, an AI
 coach text after it is asked for).
 
-The AI coach texts of the demo positions are in the pack, so the loop costs nothing. Texts for viewers' own lines
-and tapped moves are written on request, within `daily_limit_usd`.
+The AI coach texts of the demo positions are in the pack, so the loop costs nothing. Explanations of tapped moves are
+written on request (viewers' own lines get Stockfish only), within `daily_limit_usd`.
 
 ## [advanced]
 

@@ -103,8 +103,8 @@ All analysis runs on the CPU.
   wrong, set `cores` under `[advanced]` to the number of cores you pay for.
 - **A demo server** (wizard: "What should this server show?" → demo) replays finished games whose analysis is
   computed in advance, so it needs almost no CPU. The smallest shared server is enough, for example Hetzner CX23
-  (2 vCPU, 4 GB RAM, about €6 a month with an IPv4 address, December 2026). Toby still runs for viewers' own lines
-  and takes about 1.5 GB of RAM per process; on such a server the program starts one.
+  (2 vCPU, 4 GB RAM, about €6 a month with an IPv4 address, December 2026). Toby still starts for anything not
+  computed in advance and takes about 1.5 GB of RAM per process; on such a server the program starts one.
 
 ## Without the wizard
 

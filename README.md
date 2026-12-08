@@ -23,8 +23,8 @@ For every position of every game it shows:
   - **AI coach** texts in plain language from any OpenAI-compatible model. The facts come from the engines; the
     language model only puts them into words.
 
-Viewers can follow players (their games go to the top of the list) and try their own moves on the board; their line
-is analysed too. The interface is in English and Croatian, and each other language is one JSON file.
+Viewers can follow players (their games go to the top of the list) and try their own moves on the board; Stockfish analyses their line
+(Toby and the AI coach only follow the game: a human model is reliable only in positions humans reach). The interface is in English and Croatian, and each other language is one JSON file.
 
 ## What an organizer needs
 
@@ -56,7 +56,7 @@ Rough guide for classical games (90+30), on **dedicated** cores (a vCPU of a sha
 | 80 | 32 | 4 + 9 | 16 GB |
 
 - Each row leaves about three times the steady need free. The rest goes to positions that come in bursts (fast
-  opening moves, time trouble, catching up after a restart) and to viewers' own lines, of which at most 12 are
+  opening moves, time trouble, catching up after a restart) and to viewers' own lines (Stockfish only), of which at most 12 are
   analysed at once.
 - **Faster games need more.** A rapid game (for example 15+10) produces moves about five times as fast as a
   classical one, so count it as about five games. Blitz is not a target.

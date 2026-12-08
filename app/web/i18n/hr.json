@@ -52,6 +52,8 @@
   "tabRating": "Potezi po rejtingu",
   "gameOverShort": "Kraj partije.",
   "waitingAnalysis": "Čekam analizu ove pozicije…",
+  "lineSfOnly": "Samo Stockfish",
+  "lineNote": "Tvoju liniju analizira samo Stockfish. Toby i AI trener prate poteze iz partije.",
   "writing": "Pišem…",
   "coachLimit": "AI trener je zasad dosegao ograničenje, pokušaj kasnije.",
   "coachOff": "AI trener trenutno nije dostupan.",

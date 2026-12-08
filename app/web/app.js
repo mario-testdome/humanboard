@@ -452,7 +452,7 @@ function renderGame() {
   const tag = !inLine && ply > 0 ? playedTag(f, ply - 1) : null;
   drawBoard(inLine ? v.line[v.idx - 1].fen : fen, lastUci, boardShapes(over ? null : a, lastUci, tag));
   drawBar(a);
-  setHtml("chances", chancesHtml(a));
+  setHtml("chances", chancesHtml(a, inLine));
   $("board-box").classList.toggle("mine", !!(a && a.toby && a.toby.mine >= G.cfg.glow && !over));
 
   const isLive = G.view == null;
@@ -481,15 +481,16 @@ function renderGame() {
     `<span class="ai-when">${after}</span></div>`;
   const coach = a && a[llmKey()];
   let body;
-  if (G.tab === "rating") body = byRatingHtml();
+  if (inLine) body = `<p class="ai-note">${esc(tx("lineNote"))}</p>`;  // viewers' lines: Stockfish only
+  else if (G.tab === "rating") body = byRatingHtml();
   else if (coach && coach.text) body = flag + `<p class="ai-text">${aiHtml(coach.text)}</p>`;
   else if (over && !a) body = `<p class="ai-note">${esc(tx("gameOverShort"))}</p>`;
   else if (!a || !a.toby) body = `<p class="ai-note">${esc(tx("waitingAnalysis"))}</p>`;
   else body = `<p class="ai-note">${esc(G.coachNote[G.curFen] || tx("writing"))}</p>`;
   $("ai").classList.remove("hidden");
   setHtml("ai", tabs + `<div class="ai-body">${body}</div>`);
-  if (G.tab === "coach" && a && a.toby && !coach) requestCoach(a);
-  if (G.tab === "rating") requestByRating();
+  if (!inLine && G.tab === "coach" && a && a.toby && !coach) requestCoach(a);
+  if (!inLine && G.tab === "rating") requestByRating();
 
   renderMoves(f, ply);
 }
@@ -683,7 +684,8 @@ function onUserMove(orig, dest) {
   if (!G.vari) { v.wasLive = G.view == null; G.vari = v; G.view = v.base; }  // freeze the game at the branch point while the viewer analyses
   scheduleRender();
 }
-// Ask the server for Stockfish + Toby on a position of the viewer's line (once per position).
+// Ask the server for Stockfish on a position of the viewer's line (once per position). Viewers' lines get no Toby and
+// no AI coach: a human model is only reliable in positions humans reach, and a viewer's experiment often is not one.
 async function requestLine(f, v, idx) {
   const node = v.line[idx - 1];
   node.req = true;
@@ -693,7 +695,7 @@ async function requestLine(f, v, idx) {
     const d = await r.json();
     if (d.busy) { node.busy = true; setTimeout(() => { node.req = false; node.busy = false; scheduleRender(); }, 5000); }
     else if (d.over) node.over = true;
-    else node.a = { fen: d.fen, sf: d.sf, toby: d.toby };
+    else node.a = { fen: d.fen, sf: d.sf, sfOnly: true };
   } catch (e) {
     node.busy = true;
   }
@@ -749,8 +751,9 @@ function showBubble(html, x, y) {
 }
 // Practical chances in words under the board, and the engine's score as on Lichess (tap: the bar's bubble).
 // Always the same row, with "…" for what is still being computed, so nothing under it moves when results arrive.
-function chancesHtml(a) {
+function chancesHtml(a, sfOnly) {
   const tb = a && a.toby, s = a && a.sf, wait = `<b class="wait" title="${esc(tx("analysing"))}">…</b>`;
+  if (sfOnly) return `<span class="muted">${esc(tx("lineSfOnly"))}</span><span class="ev">${s ? fmtEval(s) : "…"}</span>`;
   const v = (i) => (tb ? `<b>${pct(tb.wdl[i])}</b>` : wait);
   return `<span>${esc(tx("white"))} ${v(0)}</span><span>${esc(tx("draw"))} ${v(1)}</span><span>${esc(tx("black"))} ${v(2)}</span>` +
     `<span class="ev">${s ? fmtEval(s) : "…"}</span>`;
@@ -1054,9 +1057,11 @@ function openArrowBubble(ds, x, y) {
   const draw = (first) => {
     // redraw only while this bubble is still open on the same position
     if (G.bubbleCtx !== ctx || G.curFen !== ctx.fen || (!first && $("bubble").classList.contains("hidden"))) return;
-    showBubble(ds.map((d) => arrowBubble(d) + explanationHtml(d)).join('<hr class="bub-sep">'), x, y);
+    const expl = (d) => (G.curA && G.curA.sfOnly ? "" : explanationHtml(d));
+    showBubble(ds.map((d) => arrowBubble(d) + expl(d)).join('<hr class="bub-sep">'), x, y);
   };
   draw(true);
+  if (G.curA && G.curA.sfOnly) return;  // a viewer's line: no AI explanations
   for (const d of ds) requestExplain(d).then(() => draw(false));
 }
 async function requestExplain(d) {
@@ -1093,7 +1098,7 @@ function barBubble() {
     if (G.bubbleCtx !== ctx || G.curFen !== ctx.fen || (!first && $("bubble").classList.contains("hidden"))) return;
     let h = `<b>${esc(tx("practicalChances"))}</b>`;
     if (a.toby) h += `<br>${esc(tx("white"))} ${pct(a.toby.wdl[0])} · ${esc(tx("draw"))} ${pct(a.toby.wdl[1])} · ${esc(tx("black"))} ${pct(a.toby.wdl[2])}<br><small>${esc(tx("forThese"))}</small>`;
-    else h += `<br>${esc(tx("coming"))}`;
+    else h += `<br>${esc(tx(a.sfOnly ? "lineNote" : "coming"))}`;
     if (a.sf) h += `<br><span style="color:#8fb0ff">▬</span> ${esc(tx("bestPlay", { e: fmtEval(a.sf), m: ps(a.sf.bestSan) }))}`;
     if (a.toby) h += `<br>${esc(tx("chanceMistake", { p: pct(a.toby.mine) }))}`;
     if (a.toby) h += explanationHtml(POS);

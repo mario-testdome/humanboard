@@ -114,7 +114,6 @@ class Pipeline:
         self.stats = collections.Counter()
         self.lat = collections.defaultdict(lambda: collections.deque(maxlen=5000))
         self.viewer_busy = 0
-        self.line_results = collections.OrderedDict()  # fen -> {sf, toby} of recent viewer-line positions
         self.curves = collections.OrderedDict()  # fen -> "moves by rating" graph data (on request)
         self.curves_fixed = {}  # the same, computed in advance (demo pack): never evicted
         self.held = {}  # game key -> ply whose analysis the demo is about to show (not sent to the engines)
@@ -625,8 +624,10 @@ class Pipeline:
     VIEWER_MAX = 12  # queued + running viewer positions; beyond that requests are refused (busy)
 
     async def analyse_line(self, g, base_ply, moves, fen):
-        """Stockfish + Toby for a position the viewer reached with their own moves from game ply base_ply.
-        Served after live positions and before backfill. Returns {sf, toby} (either may be None)."""
+        """Stockfish for a position the viewer reached with their own moves from game ply base_ply. Served after
+        live positions and before backfill. Returns {fen, sf} (sf may be None). No Toby (nor AI coach): a human
+        model is reliable only in positions humans reach, and a viewer's experiment often is not one (Toby gave
+        a queen left hanging by a viewer only ~10 % of being taken)."""
         if self.viewer_busy >= self.VIEWER_MAX:
             return None
         self.viewer_busy += 1
@@ -634,12 +635,7 @@ class Pipeline:
                "fut": asyncio.get_running_loop().create_future(), "res": {"fen": fen}, "t": time.time()}
         try:
             await self.sf_q.put_viewer(job)
-            res = await job["fut"]
-            # kept (bounded) so a tap on an arrow in the viewer's line can be explained without recomputing
-            self.line_results[fen] = res
-            while len(self.line_results) > 2000:
-                self.line_results.popitem(last=False)
-            return res
+            return await job["fut"]
         finally:
             job["cancelled"] = True  # the viewer went away or the answer was sent: workers skip it
             self.viewer_busy -= 1
@@ -668,11 +664,8 @@ class Pipeline:
         except Exception:
             job["res"]["sf"] = None
         self.stats["viewer_sf"] += 1
-        if job.get("sf_only"):
-            if not job["fut"].done():
-                job["fut"].set_result(job["res"])
-            return
-        await self.toby_q.put_viewer(job)
+        if not job["fut"].done():
+            job["fut"].set_result(job["res"])
 
     CURVE_GRID = list(range(1000, 2801, 200))  # "moves by rating" graph: ratings asked from Toby
 
@@ -747,34 +740,18 @@ class Pipeline:
             self.busy["viewer_toby"] += time.time() - t0
 
     async def _viewer_toby_job(self, toby, job):
+        """Toby on request for game positions: the "moves by rating" graph (curve) or the AI coach's stronger-player
+        comparison (elos). Viewers' own lines never reach Toby (see analyse_line)."""
         if job.get("curve"):
             await self._curve(toby, job)
             return
-        if job.get("elos"):
-            try:
-                d = await toby.curve(job["moves"], job["elos"], n=8)
-            except Exception:
-                self.stats["level_errors"] += 1
-                d = None
-            if not job["fut"].done():
-                job["fut"].set_result(d)
-            return
-        g = self.t.games.get(job["key"])
-        res = None
-        if g is not None:
-            white, black = g.ratings()
-            wt, bt = g.clocks_before(job["ply"])  # clocks of the branch point
-            try:
-                raw = await toby.analyse(g.key, job["moves"], white, black, g.base, g.inc, wt, bt)
-                res = toby_summary(raw, len(job["moves"]) % 2 == 0, self.cfg["features"])
-                res["ratings"] = [white, black]
-                update_cp_loss(res, job["res"].get("sf"), {}, len(job["moves"]) % 2 == 0)
-            except Exception:
-                self.stats["viewer_toby_errors"] += 1
-        job["res"]["toby"] = res
-        self.stats["viewer_toby"] += 1
+        try:
+            d = await toby.curve(job["moves"], job["elos"], n=8)
+        except Exception:
+            self.stats["level_errors"] += 1
+            d = None
         if not job["fut"].done():
-            job["fut"].set_result(job["res"])
+            job["fut"].set_result(d)
 
     def status(self):
         def pct(xs, q):

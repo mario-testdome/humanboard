@@ -155,7 +155,8 @@ def make_app(cfg, tournament, pipeline, hub):
 
     @routes.post("/api/line")
     async def line(req):
-        """A viewer's own line: {key, ply (branch point), moves: [uci, ...]} -> {fen, sf, toby}."""
+        """A viewer's own line: {key, ply (branch point), moves: [uci, ...]} -> {fen, sf}. Stockfish only: no Toby
+        and no AI coach in viewers' lines (see Pipeline.analyse_line)."""
         try:
             d = await req.json()
             g = tournament.games[d["key"]]
@@ -211,12 +212,11 @@ def make_app(cfg, tournament, pipeline, hub):
         except (KeyError, ValueError, TypeError, json.JSONDecodeError) as e:
             raise web.HTTPBadRequest(text=str(e))
         fen = board.fen()
-        if line:
-            a = pipeline.line_results.get(fen)
-        else:
-            a = g.analysis.get(ply)
-            if a and a.get("fen") != fen:
-                a = None
+        if line:  # viewers' lines: Stockfish only
+            return web.json_response({"line": True}, status=409)
+        a = g.analysis.get(ply)
+        if a and a.get("fen") != fen:
+            a = None
         if not a or not a.get("toby"):
             return web.json_response({"notready": True}, status=409)
         store = a.setdefault("explain", {})
@@ -281,12 +281,11 @@ def make_app(cfg, tournament, pipeline, hub):
         except (KeyError, ValueError, TypeError, json.JSONDecodeError) as e:
             raise web.HTTPBadRequest(text=str(e))
         fen = board.fen()
-        if line:
-            a = pipeline.line_results.get(fen)
-        else:
-            a = g.analysis.get(ply)
-            if a and a.get("fen") != fen:
-                a = None
+        if line:  # viewers' lines: Stockfish only
+            return web.json_response({"line": True}, status=409)
+        a = g.analysis.get(ply)
+        if a and a.get("fen") != fen:
+            a = None
         if not a or not a.get("toby"):
             return web.json_response({"notready": True}, status=409)
         stage = "llm" if lang == "en" else f"llm_{lang}"  # coach texts are kept per language
@@ -349,6 +348,8 @@ def make_app(cfg, tournament, pipeline, hub):
                 board.push(mv)
         except (KeyError, ValueError, TypeError, json.JSONDecodeError) as e:
             raise web.HTTPBadRequest(text=str(e))
+        if line:  # viewers' lines: Stockfish only
+            return web.json_response({"line": True}, status=409)
         if board.is_game_over():
             return web.json_response({"over": True})
         res = await pipeline.by_rating(g.moves[:ply] + line, board.fen())

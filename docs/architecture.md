@@ -199,7 +199,7 @@ shared by all viewers.
 | `GET /api/game/{key}` | One game with all analysis |
 | `GET /api/status` | Process counts, clients, queue sizes per level, viewed positions, counters, live latencies, AI spending |
 | `POST /api/sub` | `{id, rows, follow, game, view}`: what a client shows |
-| `POST /api/line` | `{key, ply, moves}`: Stockfish and Toby for a viewer's own line (up to 40 moves) |
+| `POST /api/line` | `{key, ply, moves}`: Stockfish for a viewer's own line (up to 40 moves); no Toby, AI coach or graph there |
 | `POST /api/byrating` | `{key, ply, moves}`: move distributions for ratings 1000 to 2800 (cached per position) |
 | `POST /api/coach` | `{key, ply, moves, lang}`: the AI coach text (one call writes every language; kept per position and language, shared by all viewers) |
 | `POST /api/explain` | `{key, ply, moves, uci, lang}`: two sentences on a tapped move; `uci: "position"` for the bar |
@@ -278,7 +278,10 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 - **Saved settings.** Language, followed players, the selected group and the analysis tab are kept in the
   browser's local storage (`hb.*` keys).
 - **Viewer's own moves.** Viewers can move pieces to try their own line (`POST /api/line`); "Back to game" returns
-  to the broadcast.
+  to the broadcast. A line gets Stockfish only. Toby is a model of human play and is reliable only in positions
+  humans reach: after a viewer left the queen hanging (Veverec – Vidaković, 33.Qd4), it gave the capture about 10 %,
+  and Toby 2 Accurate did no better. So the panel says that Toby and the AI coach follow the game, and the AI coach,
+  explanations and "moves by rating" refuse lines (`409 {line: true}`).
 - **Languages.** `web/i18n/*.json`; English is the fallback for missing keys.
 
 ## Processes and threads
