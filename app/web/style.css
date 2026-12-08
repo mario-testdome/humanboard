@@ -83,7 +83,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .bar .white { background: #fafafa; }
 .bar.flipped { flex-direction: column-reverse; }
 .sfmark { position: absolute; left: -2px; right: -2px; height: 3px; background: var(--blue); transition: top .4s; box-shadow: 0 0 0 1px #fff; }
-.bar.na { opacity: .35; }
+/* no practical chances (still computing, or a viewer's own line): a hatched grey bar; the engine mark stays as it is */
+.bar.na { background: repeating-linear-gradient(135deg, #dcdcdc 0 4px, #c8c8c8 4px 8px); }
+.bar.na .seg { background: transparent; }
 .board-box { position: relative; flex: 1; aspect-ratio: 1; border-radius: 3px; transition: box-shadow .4s; touch-action: pan-y; }
 .board-box.mine { box-shadow: 0 0 0 3px rgba(214, 40, 40, .55), 0 0 18px 4px rgba(214, 40, 40, .45); }
 #board.cg-wrap { position: absolute; inset: 0; }
