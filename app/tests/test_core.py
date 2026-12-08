@@ -565,3 +565,11 @@ def test_one_ai_call_answers_in_every_language():
     assert d.split('```json\n{"en": "Blunder! Qxb7 drops the rook.", "hr": "Gruba pogreška!", "de": "x"}\n```') == \
         {"en": "Blunder! Qxb7 drops the rook.", "hr": "Gruba pogreška!"}
     assert d.split("Plain text.") == {"en": "Plain text."}
+
+def test_coach_icons_only_from_the_list_and_the_same_in_every_language():
+    from humanboard.llm import icons
+    t = {"en": "⏰ Black has under five minutes. 🔥 Wow.", "hr": "⏰ Crni ima manje od pet minuta. 🔥"}
+    assert icons(t, True) == {"en": "⏰ Black has under five minutes. Wow.", "hr": "⏰ Crni ima manje od pet minuta."}
+    assert icons(t, False)["en"] == "Black has under five minutes. Wow."
+    assert icons({"en": "⚠ Qxb7 hangs.", "hr": "Qxb7 visi."}, True)["hr"] == "⚠️ Qxb7 visi."
+    assert icons({"en": "🔥 Great.", "hr": "🔥 Sjajno."}, True) == {"en": "Great.", "hr": "Sjajno."}

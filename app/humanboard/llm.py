@@ -12,6 +12,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
@@ -179,6 +180,27 @@ def tactical_text(board):
 
 KEY_WORDS, REGULAR_WORDS = 75, 35  # length of a coach text at a key moment and at a regular one
 SWING = 0.15  # a change in the mover's practical chances this big is a key moment even without a mark
+# The icons a coach text may start with, only after a move without a mark (the mark shown above the text already says
+# blunder, mistake or great find): things the chess marks cannot say. Any other emoji is removed (icons()).
+ICONS = {"🔄": "the practical chances swung", "⏰": "time trouble", "🏁": "mate", "⚠️": "a threat the viewer should see",
+         "🪤": "a trap", "🛟": "a rescue from a bad position"}
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF\uFE0F\u200D]")
+
+
+def icon_allowed(g, ply):
+    return ply > 0 and played_mark(g, ply - 1) is None
+
+
+def icons(texts, allowed):
+    """Keep only the leading icon of the English text, if it is one of ICONS and allowed, and give every language the
+    same one; remove every other emoji."""
+    en = texts.get("en", "").lstrip()
+    lead = next((i for i in ICONS if en.startswith(i) or en.startswith(i.replace("\uFE0F", ""))), None)
+    out = {}
+    for lang, s in texts.items():
+        s = " ".join(EMOJI.sub("", s).split())
+        out[lang] = f"{lead} {s}" if lead and allowed else s
+    return out
 
 
 def played_mark(g, p):
@@ -315,6 +337,11 @@ def facts(g, ply, a, coach=True):
     lines.append(f"Headline (what the first sentence names): {head}")
     lines.append(f"Moment: {'KEY' if key else 'REGULAR'}; length: at most "
                  f"{KEY_WORDS if key else REGULAR_WORDS} words.")
+    if icon_allowed(g, ply):
+        lines.append("Icon: you may start the text with one of these, only if it plainly fits the headline: "
+                     + "; ".join(f"{i} {m}" for i, m in ICONS.items()) + ". Otherwise no icon.")
+    else:
+        lines.append("Icon: none (the move's mark is shown next to the text).")
     return "\n".join(lines)
 
 
@@ -513,7 +540,7 @@ class Describer:
         if self.key and self.today_spent() < self.cap:
             try:
                 text, cost = await self.call(session, facts(g, ply, a))
-                for i, (lang, s) in enumerate(self.split(text).items()):
+                for i, (lang, s) in enumerate(icons(self.split(text), icon_allowed(g, ply)).items()):
                     out[lang] = {"source": "llm", "text": s, **({"usd": round(cost, 5)} if i == 0 else {})}
                 self.stats["llm_done"] += 1
             except Exception as e:
@@ -602,7 +629,7 @@ class Describer:
         self.spent[day] = self.spent.get(day, 0.0) - cost
         self.spent_explain[day] = self.spent_explain.get(day, 0.0) + cost
         self.stats["explain_done"] = self.stats.get("explain_done", 0) + 1
-        return self.split(text), cost
+        return icons(self.split(text), False), cost
 
     def explain_spent(self):
         return self.spent_explain.get(datetime.date.today().isoformat(), 0.0)

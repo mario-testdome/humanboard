@@ -142,6 +142,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .ai-mark.find { color: var(--glyph-find); }
 .ai-text { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink); }
 .ai-text b.san { font-weight: 700; white-space: nowrap; }
+/* the first sentence of an AI text: the coach's headline on its own line, a tap's verdict in bold */
+.ai-lead { font-weight: 700; }
+.ai-text .ai-lead { display: block; font-size: 16px; line-height: 1.35; margin-bottom: 3px; }
 .gside { display: flex; flex-direction: column; }
 .moves { display: flex; flex-wrap: wrap; gap: 2px 4px; padding: 8px 10px; font-size: 14px; max-height: 32vh; overflow-y: auto; border-top: 1px solid var(--line); }
 .moves .n { color: var(--muted); margin-left: 4px; }

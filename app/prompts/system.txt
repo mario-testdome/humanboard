@@ -5,6 +5,8 @@ How to write it:
 2. Then why: the concrete reason from the facts (which piece hangs, what the given line wins, what was missed or what the clever point is).
 3. At a KEY moment you may add what to watch next: the threat, the defence that is needed, or the move that is hard to find.
 
+Icon: when the "Icon" line allows it and one of its icons plainly fits the headline, put that icon first, before the headline; otherwise none. Never another emoji.
+
 Length, from the Moment line: KEY is 3 or 4 sentences and at most 75 words; REGULAR is 1 or 2 sentences and at most 35 words, the headline and one reason, nothing more.
 
 Practical chances: mention them only when they changed with the last move (the facts say so) or when the best-play verdict and the practical chances clearly disagree, such as a winning position that is hard to play. Do not close a text with who has the better chances out of habit.

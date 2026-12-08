@@ -105,6 +105,12 @@ const ps = (san) => {
   return !p || p === PIECES ? san : String(san).replace(/[KQRBN]/g, (c) => p[PIECES.indexOf(c)] || c);
 };
 const sanBold = (html) => html.replace(SAN_RE, (_, pre, mv) => `${pre}<b class="san">${ps(mv)}</b>`);
+// AI text: the first sentence (the coach's headline, or the verdict of a tap) in bold, moves in bold everywhere
+// ("3...a6" is not a sentence end: a full stop ends a sentence only before a space)
+function aiHtml(text) {
+  const m = text.match(/^([\s\S]+?[.!?])\s+([\s\S]+)$/);
+  return m ? `<strong class="ai-lead">${sanBold(esc(m[1]))}</strong> ${sanBold(esc(m[2]))}` : sanBold(esc(text));
+}
 // a player is followed by FIDE id (same person across rounds and boards), or by name without one
 const pid = (p) => (p.fideId ? "f" + p.fideId : "n" + norm(p.name));
 const followed = (p) => !!p && G.followP.has(pid(p));
@@ -475,7 +481,7 @@ function renderGame() {
   const coach = a && a[llmKey()];
   let body;
   if (G.tab === "rating") body = byRatingHtml();
-  else if (coach && coach.text) body = `<p class="ai-text">${sanBold(esc(coach.text))}</p>`;
+  else if (coach && coach.text) body = `<p class="ai-text">${aiHtml(coach.text)}</p>`;
   else if (over && !a) body = `<p class="ai-note">${esc(tx("gameOverShort"))}</p>`;
   else if (!a || !a.toby) body = `<p class="ai-note">${esc(tx("waitingAnalysis"))}</p>`;
   else body = `<p class="ai-note">${esc(G.coachNote[G.curFen] || tx("writing"))}</p>`;
@@ -1039,7 +1045,7 @@ function explanationHtml(d) {
   const stored = G.curA && G.curA.explain && G.curA.explain[explKey(d.uci)];
   const e = stored ? { text: stored } : G.explain[explainKey(d)];
   if (!e || e.pending) return `<div class="expl muted">${esc(tx("explaining"))}</div>`;
-  return e.text ? `<div class="expl">${sanBold(esc(e.text))}</div>` : e.note ? `<div class="expl muted">${esc(e.note)}</div>` : "";
+  return e.text ? `<div class="expl">${aiHtml(e.text)}</div>` : e.note ? `<div class="expl muted">${esc(e.note)}</div>` : "";
 }
 function openArrowBubble(ds, x, y) {
   const ctx = { ds, x, y, fen: G.curFen };

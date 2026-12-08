@@ -229,6 +229,9 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   practical chances are mentioned only when they changed or when the board and the practical chances disagree. A
   tap on the bar starts with a verdict on both numbers, a tap on an arrow with a 1 to 3 word verdict ("Trap.").
   The widget shows the last move's mark ("?? Blunder") above the coach text.
+  After a move without a mark the text may start with one icon from a fixed list (`llm.ICONS`: 🔄 swing, ⏰ time
+  trouble, 🏁 mate, ⚠️ threat, 🪤 trap, 🛟 rescue); the program removes any other emoji and gives every language
+  the English text's icon. After a marked move the mark says it, so there is no icon.
 - **Output.** There is no validator. If the API fails, there is no key, or the daily cap is reached, a template
   sentence is shown instead.
 - **Languages.** The prompts are in English. One call returns a JSON object with the English text and a faithful
