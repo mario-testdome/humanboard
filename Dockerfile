@@ -1,0 +1,28 @@
+# Two images from one file (see docs/install.md, "Docker"):
+#   --target tournament   a live broadcast of your tournament (compose.yaml)
+#   --target demo         the demo: New Zagreb Classic 2026 games replayed with their analysis (compose.demo.yaml)
+# Toby (with its Stockfish) is not in the images: download Toby-linux-light from https://toby.tribychess.org, unzip
+# it on the host (e.g. /opt/toby, bash app/tools/setup_toby.sh) and mount it read-only.
+FROM python:3.12-slim-bookworm AS base
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN useradd --system --create-home --home-dir /app humanboard
+WORKDIR /app
+COPY app/requirements.lock .
+RUN pip install --no-cache-dir -r requirements.lock
+COPY app/humanboard ./humanboard
+COPY app/prompts ./prompts
+COPY app/web ./web
+RUN mkdir -p /app/logs && chown humanboard /app/logs
+USER humanboard
+EXPOSE 8080
+CMD ["python", "-m", "humanboard", "--config", "/app/settings.toml", "--host", "0.0.0.0", "--port", "8080"]
+
+# the demo: its games and analysis pack, and settings that work as they are (mount your own settings.toml over
+# them to change the title, language or AI coach)
+FROM base AS demo
+COPY app/demo ./demo
+COPY app/settings-demo.example.toml ./settings.toml
+
+# a tournament: app/settings.toml (bash setup.sh --settings-only) and app/secrets.env are mounted into /app
+FROM base AS tournament

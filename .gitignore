@@ -1,0 +1,22 @@
+# secrets and local configuration
+app/secrets.env
+app/settings.toml
+app/settings-*.toml
+!app/settings*.example.toml
+.env
+
+# runtime output and environments
+app/logs/
+logs/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# local working notes
+CLAUDE.md
+
+# editor / tool folders
+.claude/
+.vscode/
+.idea/

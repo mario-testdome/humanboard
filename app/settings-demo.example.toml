@@ -1,0 +1,46 @@
+# Example settings of a demo server (what the setup wizard writes when you choose the demo): the New Zagreb
+# Classic 2026 games in app/demo replayed in a loop, with their analysis and AI coach texts ready in the pack.
+# Copy it to settings.toml (or run bash setup.sh) and start with bash run.sh.
+# Lines starting with # are explanations. Text goes in quotes.
+
+[tournament]
+# Full name, used by the AI coach
+name = "New Zagreb Classic 2026"
+# Title at the top of the page
+title = "HumanBoard demo"
+# Short name in the logo (2-4 letters)
+short = "HB"
+# Main colour of the page (hex code)
+colour = "#930a02"
+# How a group is shown; {group} becomes its name
+group_label = "Open {group}"
+
+[demo]
+# "on": finished games replayed in a loop instead of Lichess broadcasts (games: the PGN, its analysis
+# in <name>.pack.json.gz beside it)
+enabled = "on"
+games = "demo/nzc2026.pgn"
+
+[website]
+# Language the page opens in: "auto" (the viewer's browser) or a code such as "en" or "hr"
+language = "auto"
+# Address of the broadcast page (empty: only on this computer)
+domain = "demo.example.org"
+# Website(s) that may show the page in an iframe, separated by commas
+embedded_in = ""
+# Address of your copy of the source code, if public
+source_code = ""
+
+[ai_coach]
+# "on" or "off". The coach texts of the demo positions are in the pack and need no key; with "on" (and a key
+# in secrets.env) a viewer's own lines and taps on arrows or the chances bar are explained live, within the
+# daily limit
+enabled = "off"
+# OpenAI or Azure OpenAI address; the API key is in secrets.env, not here
+service = ""
+# Model (on Azure: the deployment name)
+model = "gpt-6.2-sol"
+# Most it may spend per day, in USD
+daily_limit_usd = 10
+# Who watches: the AI coach writes for them
+audience = "Many are casual players and parents following their children's games"

@@ -1,0 +1,7 @@
+Live description of the current position, shown under the board and updated after every move.
+
+Write 2 or 3 short sentences (at most 60 words) that tell the reader what is going on:
+- the idea behind the move just played or the move that is coming, in concrete terms: which piece is attacked or defended, what is threatened, what is being prepared or given up;
+- the human angle: whether the obvious move is right or a trap, why the best move is easy or hard to find, how much the clock matters, and who has the better chances in practice.
+
+Prefer one concrete point over several shallow ones: a tempting move and what it costs, a hidden resource, a trap, why the best move is hard to find, or what the clock situation changes.

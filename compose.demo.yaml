@@ -1,0 +1,28 @@
+# The demo in Docker: New Zagreb Classic 2026 games replayed in a loop with their analysis, + Caddy for HTTPS
+# (docs/install.md, "Docker"). Needs no settings: the image has them (app/settings-demo.example.toml).
+# Before:  Toby unzipped on the host in /opt/toby (for viewers' own lines);  a .env file here with
+#          DOMAIN=demo.example.org and, if the page is embedded, EMBEDDED_IN=https://example.org
+# Start:   docker compose -f compose.demo.yaml up -d --build
+# Own settings (title, language, AI coach): uncomment the settings.toml and secrets.env lines.
+services:
+  app:
+    build: {context: ., target: demo}
+    image: humanboard:demo
+    restart: unless-stopped
+    volumes:
+      - /opt/toby:/opt/toby:ro
+      # - ./app/settings.toml:/app/settings.toml:ro
+      # - ./app/secrets.env:/app/secrets.env:ro
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?put DOMAIN=your.address in the .env file}
+      EMBEDDED_IN: ${EMBEDDED_IN:-}
+    volumes:
+      - ./deploy/Caddyfile.docker:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [app]
+volumes:
+  caddy_data:

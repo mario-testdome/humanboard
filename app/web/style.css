@@ -1,0 +1,272 @@
+/* HumanBoard widget. Default palette (an event's accent colour comes from config) from newzgclassic.com: red #930a02, ink #222, beige #eac7a0, blue #1f5bff. */
+:root {
+  --red: #930a02; --ink: #222; --muted: #6b6b6b; --line: #e6e1da; --bg: #fff; --soft: #f7f3ee;
+  --beige: #eac7a0; --blue: #1f5bff;
+  --good: #15781B; --dubious: #e68f00; --mistake: #882020; --engine: #2563eb;
+  --glyph-mistake: #df5353; --glyph-find: #22ac38;
+  --light-sq: #f3e4cf; --dark-sq: #c49a6c;
+  font-family: Arial, "Helvetica Neue", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
+/* keep room for the scrollbar at all times, so the layout does not jump when it appears (macOS, Windows) */
+html { overflow-y: scroll; scrollbar-gutter: stable; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.hidden { display: none !important; }
+#app { max-width: 560px; margin: 0 auto; }
+
+/* overview */
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 3px solid var(--red); }
+.brand { font-weight: 700; font-size: 18px; min-width: 0; }  /* shrinks (the round wraps), the language switch never does */
+.logo { background: var(--red); color: #fff; padding: 2px 6px; border-radius: 3px; margin-right: 2px; }
+.round { display: block; font-weight: 400; color: var(--muted); font-size: 14px; line-height: 1.3; margin-top: 2px; }
+.conn { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+.conn .dot { width: 8px; height: 8px; border-radius: 50%; background: #bbb; }
+.conn.ok .dot { background: var(--good); }
+.conn.bad .dot { background: var(--mistake); }
+/* groups: equal buttons in one row while they fit, more rows when not (never a sideways scroll) */
+.tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; padding: 10px 12px 4px; }
+.tabs button { padding: 7px 4px; border-radius: 18px; background: var(--soft); font-weight: 700; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; text-align: center; }
+.tabs button.on { background: var(--red); color: #fff; }
+.search { padding: 6px 12px; }
+.search input { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 16px; }
+.favs { padding: 4px 0 4px 12px; }
+.label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 4px 0; }
+.strip { display: flex; gap: 8px; overflow-x: auto; padding: 2px 12px 6px 0; scroll-snap-type: x mandatory; }
+.card { flex: 0 0 auto; scroll-snap-align: start; min-width: 150px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.card b { color: var(--red); }
+.games { list-style: none; margin: 0; padding: 0 0 8px; }
+.games li { display: grid; grid-template-columns: 34px minmax(0, 1fr) 64px; gap: 8px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.games li:active, .games li.sel { background: var(--soft); }
+.games .no { font-weight: 700; color: var(--red); text-align: center; }
+.games .names div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.games .names small, .player small { color: var(--muted); }
+.games .res { text-align: right; font-size: 13px; }
+.games .res .livetag { color: var(--red); font-weight: 700; }
+.mini { height: 8px; border-radius: 3px; background: #333; border: 1px solid #333; position: relative; overflow: hidden; margin-top: 4px; }
+.mini i { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; border-right: 1px solid #999; }
+.mini b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--blue); }
+.grp { font-size: 11px; color: var(--muted); }
+.empty { padding: 24px 12px; color: var(--muted); text-align: center; }
+
+/* game */
+.gamehead { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 3px solid var(--red); }
+.icon { min-width: 40px; height: 40px; font-size: 22px; border-radius: 8px; }
+.icon:active { background: var(--soft); }
+.boardno { flex: 1; text-align: center; font-weight: 700; }
+.lichess { font-size: 13px; font-weight: 700; color: var(--red); text-decoration: none; padding: 6px 8px; border-radius: 8px; white-space: nowrap; }
+.lichess:active { background: var(--soft); }
+.top-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.langs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.langs:empty { display: none; }
+.langs button { font-size: 12px; font-weight: 700; padding: 3px 7px; color: var(--muted); }
+.langs button + button { border-left: 1px solid var(--line); }
+.langs button.on { background: var(--red); color: #fff; }
+.player > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pstar { color: var(--red); font-size: 18px; line-height: 1; padding: 2px 6px 2px 0; vertical-align: -1px; }
+.pfol { color: var(--red); font-size: 11px; margin-right: 3px; }
+/* practical chances in words + the engine's score, under the board (tap: the bar's bubble) */
+.chances { display: flex; justify-content: center; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; color: var(--muted); padding: 2px 10px 4px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.chances { min-height: 22px; }
+.chances b { color: var(--ink); display: inline-block; min-width: 4ch; }
+.chances b.wait, .chances .ev:empty { color: var(--muted); font-weight: 400; }
+.chances .ev { color: var(--blue); font-weight: 700; font-size: 12px; }
+.player { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; font-size: 14px; }
+.player .clk { font-variant-numeric: tabular-nums; background: var(--soft); padding: 2px 7px; border-radius: 4px; }
+.player.tomove .clk { background: var(--ink); color: #fff; }
+.board-wrap { display: flex; gap: 6px; padding: 0 8px; }
+.bar { position: relative; width: 14px; border-radius: 3px; overflow: hidden; display: flex; flex-direction: column; background: #888; cursor: pointer; }
+.bar .seg { width: 100%; transition: height .4s; }
+.bar .black { background: #2b2b2b; }
+.bar .draw { background: #9a9a9a; }
+.bar .white { background: #fafafa; }
+.bar.flipped { flex-direction: column-reverse; }
+.sfmark { position: absolute; left: -2px; right: -2px; height: 3px; background: var(--blue); transition: top .4s; box-shadow: 0 0 0 1px #fff; }
+.bar.na { opacity: .35; }
+.board-box { position: relative; flex: 1; aspect-ratio: 1; border-radius: 3px; transition: box-shadow .4s; touch-action: pan-y; }
+.board-box.mine { box-shadow: 0 0 0 3px rgba(214, 40, 40, .55), 0 0 18px 4px rgba(214, 40, 40, .45); }
+#board.cg-wrap { position: absolute; inset: 0; }
+/* square colours from the newzgclassic.com palette (beige), replacing the brown theme's board image */
+#board cg-board { background-color: var(--light-sq);
+  background-image: repeating-conic-gradient(var(--dark-sq) 0 25%, var(--light-sq) 0 50%);
+  background-size: 25% 25%; background-position: 0 0; }
+.orientation-white .ranks :nth-child(odd), .orientation-white .files :nth-child(even),
+.orientation-black .ranks :nth-child(even), .orientation-black .files :nth-child(odd) { color: var(--dark-sq) !important; }
+.orientation-white .ranks :nth-child(even), .orientation-white .files :nth-child(odd),
+.orientation-black .ranks :nth-child(odd), .orientation-black .files :nth-child(even) { color: var(--light-sq) !important; }
+/* coordinates inside the board, as on Lichess: files bottom-left, ranks top-right of the edge squares */
+#board coords { font-family: 'Noto Sans', Arial, sans-serif; font-weight: 700; font-size: clamp(8px, 2.1vmin, 12px); opacity: 1; }
+#board coords.ranks { left: auto; right: 0; top: 0; width: auto; height: 100%; align-items: flex-end; }
+#board coords.ranks coord { transform: none; padding: 2px 3px 0 0; line-height: 1; }
+#board coords.files { left: 0; bottom: 0; width: 100%; height: auto; text-transform: none; text-align: left; align-items: flex-end; }
+#board coords.files coord { padding: 0 0 2px 3px; line-height: 1; }
+.state .vari-line .vm { cursor: pointer; padding: 1px 3px; border-radius: 3px; color: var(--ink); }
+.state .vari-line .vm.cur { background: var(--ink); color: #fff; }
+.state .link { color: var(--red); font-weight: 700; text-decoration: underline; font-size: 12px; margin-left: 6px; }
+.bubble { position: absolute; z-index: 20; background: rgba(34, 34, 34, .78); color: #fff; font-size: 13px; padding: 8px 10px; border-radius: 8px; max-width: 230px; line-height: 1.35; pointer-events: none; }
+.bubble { max-width: 280px; }
+.bubble .eng { color: #8fb0ff; }
+.bubble .wdl { margin-top: 6px; }
+.bubble .wdl-bar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; background: #555; box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); }
+.bubble .wdl-bar i { display: block; height: 100%; }
+.bubble .wdl-bar .w { background: #fafafa; } .bubble .wdl-bar .d { background: #9a9a9a; } .bubble .wdl-bar .b { background: #111; box-shadow: inset 0 0 0 1px #666; }
+.bubble .wdl-nums { display: flex; justify-content: space-between; gap: 8px; margin-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bubble .wdl-nums small { color: rgba(255, 255, 255, .6); font-size: 11px; }
+.bubble .dl { font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, .7); }
+.bubble .dl.up { color: #6fd36f; } .bubble .dl.down { color: #ff7b7b; }
+.bubble .expl { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(255, 255, 255, .3); }
+.bubble .expl.muted { color: rgba(255, 255, 255, .6); font-style: italic; }
+.bubble .bub-sep { border: 0; border-top: 1px solid rgba(255, 255, 255, .25); margin: 6px 0; }
+.controls { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 2px 8px 0; }
+.controls .icon { height: 32px; min-width: 44px; font-size: 20px; }
+.live { padding: 4px 16px; border-radius: 16px; background: var(--soft); font-weight: 700; font-size: 14px; }
+.live.on { background: var(--red); color: #fff; }
+.state:empty { display: none; }
+.state { min-height: 18px; text-align: center; font-size: 12px; color: var(--muted); padding: 0 10px; }
+.ai { margin: 8px 10px; padding: 10px 12px 11px; background: var(--soft); border-left: 3px solid var(--red); border-radius: 6px; }
+.ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+.ai-tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.ai-tab { border: 0; background: #fff; color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 4px 10px; cursor: pointer; }
+.ai-tab + .ai-tab { border-left: 1px solid var(--line); }
+.ai-tab.on { background: var(--red); color: #fff; }
+/* room for about three lines of text, so a note ("writing…") turning into the text moves little below it */
+.ai-body { min-height: 68px; }
+.ai-note { margin: 0; font-size: 14px; color: var(--muted); }
+.ai-tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--red); }
+.ai-when { font-size: 12px; color: var(--muted); }
+.ai-text { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink); }
+.ai-text b.san { font-weight: 700; white-space: nowrap; }
+.gside { display: flex; flex-direction: column; }
+.moves { display: flex; flex-wrap: wrap; gap: 2px 4px; padding: 8px 10px; font-size: 14px; max-height: 32vh; overflow-y: auto; border-top: 1px solid var(--line); }
+.moves .n { color: var(--muted); margin-left: 4px; }
+.moves .m { padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+.moves .m.cur { background: var(--ink); color: #fff; }
+.moves .m.inaccuracy { color: #3b8fc4; font-weight: 700; }
+.moves .m.mistake { color: #c98a00; font-weight: 700; }
+.moves .m.blunder { color: var(--glyph-mistake); font-weight: 700; }
+.moves .m.find { color: var(--glyph-find); font-weight: 700; }
+.moves .m.cur.inaccuracy, .moves .m.cur.mistake, .moves .m.cur.blunder, .moves .m.cur.find { color: #fff; }
+.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 12px; font-size: 11px; color: var(--muted); padding: 2px 10px 4px; }
+.sw { display: inline-block; width: 14px; height: 5px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.sw.good { background: var(--good); } .sw.dubious { background: var(--dubious); } .sw.mistake { background: var(--mistake); }
+.sw.engine { background: var(--engine); height: 2px; opacity: .8; }
+/* engine moves on the board: thin blue lines with a white casing, in a layer of their own above the arrows and their labels (app.js engineOnTop) */
+.cg-wrap svg.hb-engine-top { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; z-index: 10; opacity: .85; }
+.credits { max-width: 560px; margin: 0 auto; font-size: 11px; color: var(--muted); padding: 10px 12px 18px; border-top: 1px solid var(--line); }
+.credits a { color: var(--muted); }
+
+/* Layout by device (the board column = board + 36 px for the bar; the board is at most 640 px, never taller
+   than the screen allows, and it is what shrinks when the screen gets narrower):
+   - phone portrait (< 700 px): one column;
+   - tablets (700..1099 px, incl. a 1024 px iPad in landscape): two columns, the board and a fixed 320 px column
+     with the moves and the AI coach / by rating; the list of games opens with the back arrow;
+   - laptops and larger tablets in landscape (from 1100 px, board at least ~400 px): three columns, the list of
+     games (fixed 280 px) on the left;
+   - phone landscape (height up to 540 px): two columns, see the rule below, at any width. */
+@media (min-width: 700px) and (min-height: 541px) {
+  #app { max-width: none; }
+  #overview { max-width: 560px; margin: 0 auto; }
+  #game:not(.hidden) { display: grid; grid-template-columns: minmax(340px, min(676px, calc(100vh - 164px))) 320px;
+    justify-content: center; gap: 0 14px; align-items: start; }
+  .gside { position: sticky; top: 0; padding-top: 52px; }
+  .gside .moves { order: 0; max-height: 55vh; align-content: flex-start; }
+  .gside .ai { order: 1; margin: 8px 0; }
+}
+@media (min-width: 1100px) and (min-height: 541px) {
+  #app { max-width: 1420px; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 0 14px; }
+  #overview { display: block !important; max-width: none; margin: 0; max-height: 100vh; overflow-y: auto; overflow-x: hidden;
+    border-right: 1px solid var(--line); position: sticky; top: 0; }
+  #game:not(.hidden) { justify-content: start; }
+  /* with a game open the list is exactly as tall as the board and the moves beside it (it scrolls inside):
+     height 0 keeps it from setting the row's height, min-height 100% stretches it to the row the game sets */
+  #app:has(#game:not(.hidden)) #overview { height: 0; min-height: 100%; max-height: none; position: static; }
+  #back { visibility: hidden; }
+  .credits { max-width: 1420px; }
+  /* the narrow list column: the connection shows as its dot only, group buttons a little smaller */
+  #overview #conn-text { display: none; }
+  #overview .tabs { grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 5px; }
+  #overview .tabs button { font-size: 13px; padding: 6px 3px; }
+}
+/* phones in landscape: the board on the left at the full height of the visible screen, beside it the game header,
+   the players, the chances, the navigation, then the AI coach / by rating and last the moves. The game is exactly as
+   tall as the visible screen (dvh follows Safari's toolbars) and scrolls inside itself, so the page does not move
+   and the board never slides away; the credits stay below it. Side insets keep clear of the notch. */
+@media (orientation: landscape) and (max-height: 540px) {
+  #app { max-width: none; }
+  #game:not(.hidden) { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-auto-rows: min-content;
+    align-content: start; gap: 0 10px; height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain;
+    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); box-sizing: border-box; }
+  .gmain { display: contents; }
+  .gmain > *, .gside { grid-column: 2; }
+  .gmain > .board-wrap { grid-column: 1; grid-row: 1 / span 20; align-self: start; position: sticky; top: 0;
+    width: calc(100vh - 12px + 36px); width: min(calc(100dvh - 12px + 36px), calc(100vw - 310px)); padding: 6px 8px; }
+  .gamehead { order: 1; padding: 2px 4px; }
+  .gamehead .icon { min-width: 34px; }
+  .boardno { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .live { white-space: nowrap; }
+  @media (max-width: 720px) { .lichess span { display: none; } }
+  #p-top { order: 2; padding: 3px 8px; }
+  #p-bottom { order: 3; padding: 3px 8px; }
+  #chances { order: 4; }
+  #state { order: 5; }
+  .controls { order: 6; padding-bottom: 2px; }
+  .gside { order: 7; display: flex; flex-direction: column; }
+  .gside .ai { order: 0; margin: 6px 8px; }
+  .gside .moves { order: 1; max-height: none; overflow: visible; }
+  .legend { order: 8; padding-bottom: 8px; }
+  .credits { max-width: none; }
+}
+/* "How our analysis works": collapsed by default, neutral grey (extra help, not main content) */
+.howto { max-width: 560px; margin: 12px auto 0; padding: 0 14px; background: #f4f4f4; border: 1px solid #e2e2e2; border-radius: 6px; font-size: 13px; line-height: 1.5; color: #555; box-sizing: border-box; }
+.howto summary { cursor: pointer; padding: 8px 0; font-size: 13px; font-weight: 600; color: #666; list-style: none; }
+.howto summary::-webkit-details-marker { display: none; }
+.howto summary::before { content: "▸"; display: inline-block; width: 1em; transition: transform .15s; }
+.howto[open] summary::before { transform: rotate(90deg); }
+.howto[open] { padding-bottom: 8px; }
+.howto p { margin: 6px 0; }
+.howto b { color: #444; }
+@media (max-width: 600px) { .howto { margin: 12px 10px 0; } }
+/* beside the board it is as wide as the game (board + moves); with the list of games on the left it spans all three
+   columns (280 + 14 + board + 14 + 320 px), so it sits under the analysis as well as under the board */
+@media (min-width: 700px) and (min-height: 541px) {
+  .howto { width: 100%; max-width: calc(334px + max(340px, min(676px, 100vh - 164px))); }
+}
+@media (min-width: 1100px) and (min-height: 541px) {
+  .howto { grid-column: 1 / -1; justify-self: start; margin: 12px 0 0; max-width: calc(628px + max(340px, min(676px, 100vh - 164px))); }
+}
+@media (orientation: landscape) and (max-height: 540px) { .howto { max-width: none; margin: 12px 10px 0; } }
+
+.bubble .muted { opacity: .7; }
+.bubble .stronger { white-space: nowrap; }
+/* credits: Toby attribution on its own line, the rest as a dot-separated row */
+.credits { text-align: center; line-height: 1.6; }
+.credits p { margin: 0; }
+.credits p + p { margin-top: 2px; }
+.credits span + span::before { content: "·"; margin: 0 6px; }
+.credits a { text-decoration: none; border-bottom: 1px dotted currentColor; }
+.credits a:hover { color: var(--red); }
+
+/* "moves by rating" graph panel (opened from an arrow bubble) */
+.byr-sub { font-size: 12px; color: var(--muted); }
+.bubble .pv { margin-top: 6px; font-size: 12px; }
+.bubble .tagline { margin-top: 4px; font-size: 12px; opacity: .85; }
+.byr-svg { width: 100%; height: auto; display: block; margin-top: 4px; cursor: crosshair; touch-action: manipulation; }
+.byr-grid { stroke: #eee; stroke-width: 1; }
+.byr-ax { font-size: 12px; fill: #888; }
+.byr-mark { stroke: #555; stroke-width: 1; stroke-dasharray: 3 3; }
+.byr-opp { stroke: #ccc; stroke-width: 1; }
+.byr-lab { font-size: 13px; font-weight: 700; }
+.byr-lab { cursor: pointer; }
+.byr-lab.faded { opacity: .35; }
+.byr-hit { fill: none; stroke: transparent; stroke-width: 16; stroke-linejoin: round; cursor: pointer; pointer-events: stroke; }
+.byr-focus { font-size: 13px; line-height: 1.5; margin-top: 4px; }
+.byr-val { font-size: 12px; font-weight: 700; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
+.ai .muted { color: var(--muted); }
+.ai .small { font-size: 11px; }
+
+/* tap bubble: compact head line, slightly see-through so the board stays visible */
+.bubble .bub-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.bubble .bub-head b { font-size: 15px; }
+.bubble .eng { font-size: 12px; font-weight: 600; }
+.bubble { text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }

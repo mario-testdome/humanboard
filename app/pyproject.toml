@@ -1,0 +1,21 @@
+# Project metadata and the test settings. HumanBoard runs from this folder (bash run.sh, or the Docker images) and
+# is not packaged for pip: the code reads web/, prompts/ and demo/ beside it. Dependencies: requirements.lock
+# (installed by tools/setup.sh).
+[project]
+name = "humanboard"
+version = "0.2.0"
+description = "Live chess broadcast with human move prediction (Toby 2) and Stockfish, fed by Lichess broadcasts"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.11"
+dependencies = [
+    "aiohttp>=3.9,<4",
+    "chess>=1.10,<3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"

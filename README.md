@@ -1,0 +1,81 @@
+# HumanBoard: human-like live chess broadcast
+
+HumanBoard shows the games of a tournament the way spectators experience them. It does not stop at what the engine
+says: it shows **what players of this rating are likely to play** and **what the practical chances are** for these
+two players with these clocks. It was built for the New Zagreb Classic (Zagreb, Croatia) and works for any
+tournament broadcast on Lichess.
+
+For every position of every game it shows:
+
+- **Stockfish**: evaluation, best move and moves almost as good (blue arrows; tap one for its line), and a mark on
+  the bar where the Lichess engine bar would be.
+- **Toby 2**, a human-like engine:
+  - the most likely human moves with percentages, as arrows coloured green, yellow or red by how much they cost
+    in practice;
+  - the practical chances of a White win, a draw or a Black win;
+  - the chance that the player to move goes wrong now (a red glow around the board).
+- **Marks on moves** (?!, ?, ??, !): how much of the practical chances a move gives away compared with the best
+  option the player had, as their coach would see it after the game; "!" for a rarely chosen move that clearly
+  beats what players of that rating usually manage. **↑** marks the move that stronger players choose clearly more
+  often.
+- **On request**:
+  - a "by rating" graph showing how the choice of move changes from rating 1000 to 2800;
+  - **AI coach** texts in plain language from any OpenAI-compatible model. The facts come from the engines; the
+    language model only puts them into words.
+
+Viewers can follow players (their games go to the top of the list) and try their own moves on the board; their line
+is analysed too. The interface is in English and Croatian, and each other language is one JSON file.
+
+## What an organizer needs
+
+| | |
+|---|---|
+| Games | A **Lichess broadcast** of the tournament: one for all groups, or one per group. Any delay set on the broadcast (for example 15 minutes) is respected automatically, because HumanBoard reads the public broadcast. |
+| Server | One rented Linux server for the tournament days. With 16 cores it can follow about 40 classical games; see [sizing](docs/install.md#choosing-a-server). |
+| Toby 2 | Free download from <https://toby.tribychess.org> (Linux light package, which also contains Stockfish). It is not part of this repository. |
+| Domain | A subdomain such as `live.example.org` pointing at the server, for HTTPS. |
+| Website | Any site that can embed an iframe (Tilda, WordPress, plain HTML). |
+| Optional | An OpenAI or Azure OpenAI API key for the AI coach, with a daily spending cap. |
+
+Nothing has to be stored or backed up. All state lives in memory and is rebuilt from Lichess on restart.
+
+## Getting started
+
+On a fresh Ubuntu 24.04 server, with the Toby zip in your home folder:
+
+```
+sudo git clone https://github.com/mario-testdome/humanboard.git /srv/humanboard
+cd /srv/humanboard && sudo bash setup.sh
+```
+
+The setup wizard asks about the tournament, the Lichess broadcast links, the page and the AI coach, installs
+everything, sets up HTTPS and prints the code to embed the page. All answers end up in one plain settings file,
+`app/settings.toml`; run the wizard again to change them. Details: [docs/install.md](docs/install.md).
+
+**Demo.** Without a tournament, the wizard can set up a demo instead: eight games of New Zagreb Classic 2026
+replayed in a loop, with their analysis and AI coach texts computed in advance. It works right after installation and
+runs on the smallest server ([sizing](docs/install.md#choosing-a-server), [settings](docs/configuration.md#demo)).
+
+**Docker.** Two images from one Dockerfile: `compose.yaml` for a tournament, `compose.demo.yaml` for the demo
+([Docker](docs/install.md#docker)).
+
+## Documentation
+
+| Document | For |
+|---|---|
+| [docs/install.md](docs/install.md) | Setting up a server with the wizard, running the event, shutting down, choosing a server |
+| [docs/configuration.md](docs/configuration.md) | The settings file `app/settings.toml`, the API key, languages and AI prompts |
+| [docs/architecture.md](docs/architecture.md) | How it works: ingest, analysis queue, move marks, streaming to viewers, HTTP API |
+| [app/README.md](app/README.md) | Developers: running locally, tests, code layout, tools |
+| [NOTICE.md](NOTICE.md) | Third-party components, licences and the attribution you must keep |
+
+## Credits and licence
+
+HumanBoard was created by Mario Živić for the live broadcast of [New Zagreb Classic](https://newzgclassic.com).
+
+HumanBoard is free software under the **GNU Affero General Public License v3** ([LICENSE](LICENSE)).
+- The page links to its source code in the credits. If you run a modified version for others, the AGPL requires you
+  to offer them its source: set `source_code` under `[website]` in the settings to your repository.
+- Toby is used unmodified and keeps its attribution: "Toby © Yosha Iglesias, toby.tribychess.org".
+
+All third-party components and their terms are listed in [NOTICE.md](NOTICE.md).

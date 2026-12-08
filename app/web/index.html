@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en" data-langs="{{LANGS}}" data-lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{TITLE}}</title>
+<link rel="stylesheet" href="/static/vendor/chessground/chessground.base.css">
+<link rel="stylesheet" href="/static/vendor/chessground/chessground.brown.css">
+<link rel="stylesheet" href="/static/vendor/chessground/chessground.cburnett.css">
+<link rel="stylesheet" href="/static/style.css">
+<style>:root { --red: {{ACCENT}}; }</style>
+<script type="importmap">{ "imports": { "@badrap/result": "/static/vendor/result/index.mjs" } }</script>
+</head>
+<body>
+<div id="app">
+  <aside id="overview" class="screen">
+    <header class="topbar">
+      <div class="brand"><span class="logo">{{SHORT}}</span> Live <span id="round" class="round"></span></div>
+      <div class="top-right"><span id="langs" class="langs"></span><div id="conn" class="conn" data-i18n-title="conn"><span class="dot"></span><span id="conn-text">connecting</span></div></div>
+    </header>
+    <nav id="groups" class="tabs"></nav>
+    <div class="search"><input id="search" type="search" placeholder="Search player" data-i18n-ph="searchPlayer" autocomplete="off"></div>
+    <section id="favs" class="favs hidden"><div class="label" data-i18n="following">Following</div><div id="fav-strip" class="strip"></div></section>
+    <ul id="list" class="games"></ul>
+    <div id="empty" class="empty hidden"></div>
+  </aside>
+
+  <main id="game" class="screen hidden">
+   <div class="gmain">
+    <header class="gamehead">
+      <button id="back" class="icon" data-i18n-aria="back">&#8592;</button>
+      <button id="prev-game" class="icon" data-i18n-aria="prevGame">&#8249;</button>
+      <div id="board-label" class="boardno"></div>
+      <button id="next-game" class="icon" data-i18n-aria="nextGame">&#8250;</button>
+      <a id="lichess" class="lichess hidden" target="_blank" rel="noopener" data-i18n-title="lichessTitle"><span data-i18n="lichess">Lichess</span> &#8599;</a>
+    </header>
+    <div id="p-top" class="player"></div>
+    <div class="board-wrap">
+      <div id="bar" class="bar" title="Practical chances" data-i18n-title="barTitle"><div id="bar-black" class="seg black"></div><div id="bar-draw" class="seg draw"></div><div id="bar-white" class="seg white"></div><div id="bar-sf" class="sfmark"></div></div>
+      <div id="board-box" class="board-box"><div id="board" class="cg-wrap"></div><div id="bubble" class="bubble hidden"></div></div>
+    </div>
+    <div id="p-bottom" class="player"></div>
+    <div id="chances" class="chances" data-i18n-title="chancesTitle" role="button" tabindex="0"></div>
+    <div id="state" class="state"></div>
+    <div class="controls">
+      <button id="first" class="icon" data-i18n-aria="first">&#171;</button>
+      <button id="prev" class="icon" data-i18n-aria="prev">&#8249;</button>
+      <button id="live" class="live">Live</button>
+      <button id="next" class="icon" data-i18n-aria="next">&#8250;</button>
+      <button id="flip" class="icon" data-i18n-aria="flip">&#8645;</button>
+    </div>
+    <div class="legend">
+      <span><i class="sw good"></i><span data-i18n="legGood">keeps chances</span></span><span><i class="sw dubious"></i><span data-i18n="legDubious">spoils a little</span></span><span><i class="sw mistake"></i><span data-i18n="legMistake">mistake</span></span><span><i class="sw engine"></i><span data-i18n="legEngine">engine moves</span></span>
+    </div>
+   </div>
+   <!-- AI coach / by rating and the moves: above the moves in portrait, under them beside the board -->
+   <div class="gside">
+    <div id="ai" class="ai hidden" aria-live="polite"></div>
+    <div id="moves" class="moves"></div>
+   </div>
+  </main>
+  <details class="howto">
+    <summary data-i18n="howTitle">How our analysis works</summary>
+    <p data-i18n-html="how1"></p>
+    <p data-i18n-html="how2"></p>
+    <p data-i18n-html="how3"></p>
+    <p data-i18n-html="how4"></p>
+    <p data-i18n-html="how5"></p>
+  </details>
+</div>
+<footer class="credits">
+  <p><span data-i18n="creditAuthor">HumanBoard by Mario Živić ·</span> <a href="https://newzgclassic.com" target="_blank" rel="noopener">New Zagreb Classic</a></p>
+  <p><span data-i18n="creditToby">Human moves and practical chances by</span> <a href="https://toby.tribychess.org" target="_blank" rel="noopener">Toby &copy; Yosha Iglesias, toby.tribychess.org</a></p>
+  <p><span><span data-i18n="creditEngine">Engine</span> <a href="https://stockfishchess.org" target="_blank" rel="noopener">Stockfish</a></span><span><span data-i18n="creditLichess">Live games via</span> <a href="https://lichess.org/broadcast" target="_blank" rel="noopener">Lichess</a></span><span><span data-i18n="creditBoard">Board</span> <a href="https://github.com/lichess-org/chessground" target="_blank" rel="noopener">chessground</a> (GPL-3.0)</span><!--source--><span><a href="{{SOURCE}}" target="_blank" rel="noopener" data-i18n="creditSource">Source code</a> (AGPL-3.0)</span><!--/source--></p>
+</footer>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

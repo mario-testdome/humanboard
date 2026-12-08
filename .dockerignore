@@ -1,0 +1,8 @@
+**
+!app/requirements.lock
+!app/humanboard/**
+!app/prompts/**
+!app/web/**
+!app/demo/**
+!app/settings-demo.example.toml
+**/__pycache__

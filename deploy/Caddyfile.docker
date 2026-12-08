@@ -1,0 +1,15 @@
+# Caddy in front of HumanBoard in Docker (compose.yaml, compose.demo.yaml): HTTPS certificates, compression, live
+# updates without buffering. The address comes from DOMAIN and the sites that may embed the page from EMBEDDED_IN
+# (space-separated), both set in the .env file beside the compose files.
+{$DOMAIN} {
+	encode zstd gzip
+	header {
+		# which sites may show the page in an iframe
+		Content-Security-Policy "frame-ancestors 'self' {$EMBEDDED_IN}"
+		-Server
+	}
+	reverse_proxy app:8080 {
+		# live updates (Server-Sent Events): pass every event on at once
+		flush_interval -1
+	}
+}

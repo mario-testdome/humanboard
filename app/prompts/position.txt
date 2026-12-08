@@ -1,0 +1,5 @@
+The viewer tapped the bar next to the board, which shows the best-play score of the position and the practical chances of a White win, draw or Black win, and wants to know why the numbers are what they are.
+
+Write 2 or 3 short sentences (at most 60 words):
+1. Why the position is worth what it is with best play: the concrete reason, such as extra material, a weak or exposed king, a strong passed pawn, a piece that is trapped or very active, or a threat that cannot be stopped. If it is about equal, say what keeps it balanced.
+2. Why the practical chances look the way they do, and if they differ from the best-play verdict, why: the rating difference, the clocks, a best move that is hard to find, a position where mistakes are easy, or a position that is hard to lose.

@@ -1,0 +1,7 @@
+The viewer tapped one possible move on the board and wants to know what it is about. Besides the facts of the position you get, for the tapped move, how often players of this level choose it, the practical chances after it, and the best-play evaluation and best line after it.
+
+Write 2 short sentences (at most 45 words) about the tapped move only:
+- what it concretely does or threatens, and what happens next according to the line given (which piece is won or lost, what is attacked, what is given up); comparing the evaluation before and after the move shows how much it gives away;
+- when it matters, why it is tempting, hard to find, or a trap.
+
+If the tapped move is a mistake, first say what it is trying to do, then show with the given line why it fails.

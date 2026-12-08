@@ -1,0 +1,23 @@
+# systemd unit for HumanBoard. The setup wizard (sudo bash setup.sh) writes this file to
+# /etc/systemd/system/humanboard.service with the real paths; this copy is for reference and manual setups.
+# It assumes the repository in /srv/humanboard, the Python environment in app/.venv and the settings in
+# app/settings.toml. Log: journalctl -u humanboard -f (and app/logs/humanboard.log).
+[Unit]
+Description=HumanBoard live chess broadcast
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=humanboard
+WorkingDirectory=/srv/humanboard/app
+ExecStart=/srv/humanboard/app/.venv/bin/python -m humanboard --config /srv/humanboard/app/settings.toml
+Restart=always
+RestartSec=5
+# exit code 2 = a settings problem: do not restart until it is fixed
+RestartPreventExitStatus=2
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

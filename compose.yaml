@@ -1,0 +1,27 @@
+# A live broadcast of your tournament in Docker: HumanBoard + Caddy for HTTPS (docs/install.md, "Docker").
+# Before:  Toby unzipped on the host in /opt/toby;  app/settings.toml (bash setup.sh --settings-only);
+#          app/secrets.env (may be empty);  a .env file here with DOMAIN=live.example.org and, if the page is
+#          embedded, EMBEDDED_IN=https://example.org
+# Start:   docker compose up -d --build
+services:
+  app:
+    build: {context: ., target: tournament}
+    image: humanboard:tournament
+    restart: unless-stopped
+    volumes:
+      - /opt/toby:/opt/toby:ro
+      - ./app/settings.toml:/app/settings.toml:ro
+      - ./app/secrets.env:/app/secrets.env:ro
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?put DOMAIN=your.address in the .env file}
+      EMBEDDED_IN: ${EMBEDDED_IN:-}
+    volumes:
+      - ./deploy/Caddyfile.docker:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [app]
+volumes:
+  caddy_data:

@@ -1,0 +1,53 @@
+# Written by the HumanBoard setup wizard (bash setup.sh); run it again to change this file.
+# Lines starting with # are explanations. Text goes in quotes.
+
+[tournament]
+# Full name, used by the AI coach
+name = "Example Open 2027"
+# Title at the top of the page
+title = "Example Open Live"
+# Short name in the logo (2-4 letters)
+short = "EO"
+# Main colour of the page (hex code)
+colour = "#930a02"
+# How a group is shown; {group} becomes its name
+group_label = "Open {group}"
+
+[broadcasts]
+# One line per group: group = "link of its Lichess broadcast". One broadcast for several groups:
+# give the same link to each group with its boards, e.g. A = "https://lichess.org/broadcast/... boards 1-10"
+A = "https://lichess.org/broadcast/example-open-2027--open-a/AbCd1234"
+B = "https://lichess.org/broadcast/example-open-2027--open-b/EfGh5678"
+
+[players]
+# Rating the model uses for a player without a rating
+unrated_rating = 1400
+# Time control (minutes + seconds per move), used when a game does not say
+time_control = "90+30"
+
+[website]
+# Language the page opens in: "auto" (the viewer's browser) or a code such as "en" or "hr"
+language = "auto"
+# Address of the broadcast page (empty: only on this computer)
+domain = "live.example.org"
+# Website(s) that may show the page in an iframe, separated by commas
+embedded_in = "https://example.org"
+# Address of your copy of the source code, if public
+source_code = ""
+
+[ai_coach]
+# "on" or "off"
+enabled = "off"
+# OpenAI or Azure OpenAI address; the API key is in secrets.env, not here
+service = ""
+# Model (on Azure: the deployment name)
+model = "gpt-6.2-sol"
+# Most it may spend per day, in USD
+daily_limit_usd = 10
+# Who watches: the AI coach writes for them
+audience = "Many are casual players and parents following their children's games"
+
+# [advanced]
+# Technical settings with the same names as in docs/configuration.md, for example:
+# [advanced.stockfish]
+# nodes = 1000000
