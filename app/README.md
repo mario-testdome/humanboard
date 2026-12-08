@@ -6,7 +6,7 @@ Settings: [../docs/configuration.md](../docs/configuration.md).
 
 ## Run locally
 
-Linux or WSL2 (Ubuntu 24.04; Python 3.11+), Toby in `/opt/toby` (`bash tools/setup_toby.sh <zip> <sha256>`).
+Linux or WSL2 (Ubuntu 24.04; Python 3.11+), Toby in `/opt/toby` (`sudo bash tools/setup_toby.sh` downloads it).
 
 ```
 bash tools/setup.sh --dev        # .venv with aiohttp + python-chess (requirements.lock), plus pytest
@@ -61,7 +61,7 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 | `../setup.sh [--settings-only]` | The setup wizard (`tools/wizard.py`, standard library only) |
 | `tools/setup.sh [--dev]` | Create or update `.venv` from `requirements.lock` |
 | `python3 tools/wizard.py --example` | Regenerate `settings.example.toml` after changing the wizard's file layout |
-| `tools/setup_toby.sh <zip> [sha256] [dir]` | Install Toby (unmodified) to `/opt/toby` and check that it answers |
+| `tools/setup_toby.sh [zip] [sha256] [dir]` | Install Toby (unmodified) to `/opt/toby`: downloaded from its site and checked against its manifest unless a zip is given (`tools/get_toby.py`; `TOBY_SITE` sets a mirror); checks that it answers |
 | `python -m humanboard.demo build` / `ai [--limit-usd N] [--explanations]` | Make the demo pack (`demo/<games>.pack.json.gz`): analysis and graphs, then AI coach texts; see the architecture doc |
 | `tools/llm_try.py [n_games] [effort ...]` | Try prompt changes on the running server's current positions |
 | `tools/fetch_vendor.sh`, `tools/copy_vendor.sh` | Refresh chessground and chessops in `web/vendor` (pinned versions, from npm tarballs) |

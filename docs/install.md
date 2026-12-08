@@ -10,15 +10,15 @@ see [Docker](#docker).
    CCX or OVH dedicated-CPU lines). About 16 cores follow 40 classical games; see [Choosing a server](#choosing-a-server).
 2. **The broadcast address**, for example `live.example.org`, pointing at the server: an A record (and AAAA for
    IPv6) at your DNS provider with the server's IP address. HTTPS starts working once this record is in place.
-3. **Toby 2**: download "Toby-linux-light" from <https://toby.tribychess.org> and note its SHA-256 from the site's
-   `toby_manifest.json`.
+3. **Toby 2**: nothing to do. The wizard (and the Docker setup) downloads "Toby-linux-light" from
+   <https://toby.tribychess.org> and checks it against the SHA-256 in the site's `toby_manifest.json`. A zip you
+   downloaded yourself and copied to your home folder is used instead, if the wizard finds it.
 4. **The Lichess broadcast links** of the tournament (one per group, or one for all groups).
 5. Optional, for the AI coach: an OpenAI or Azure OpenAI API key.
 
 ## Steps
 
-1. Log in to the server with SSH as a user with sudo rights, and copy the Toby zip to your home folder (for
-   example `scp Toby-linux-light-*.zip user@server:` or WinSCP).
+1. Log in to the server with SSH as a user with sudo rights.
 2. Get HumanBoard and start the wizard:
 
    ```
@@ -34,7 +34,7 @@ see [Docker](#docker).
    - the page: default language, its address, the website that embeds it;
    - the AI coach: on or off, service, model, daily spending limit, API key (not shown as you type).
 4. The wizard then:
-   - installs Toby (it finds the zip in your home folder);
+   - installs Toby (downloads it, or uses a zip in your home folder);
    - installs the Python environment;
    - checks the settings, Toby and the broadcasts;
    - starts HumanBoard as a service that restarts itself after errors and reboots;
@@ -109,7 +109,8 @@ All analysis runs on the CPU.
 
 The wizard runs these steps; you can run them by hand instead.
 
-1. `sudo bash app/tools/setup_toby.sh <zip> <sha256>` installs Toby in `/opt/toby`.
+1. `sudo bash app/tools/setup_toby.sh` downloads Toby, checks it and installs it in `/opt/toby` (or
+   `sudo bash app/tools/setup_toby.sh <zip> [sha256]` for a zip you downloaded).
 2. `sudo useradd --system --home /srv/humanboard humanboard && sudo chown -R humanboard: /srv/humanboard` creates
    the service user.
 3. `sudo -u humanboard bash app/tools/setup.sh` creates the Python environment.
@@ -126,11 +127,26 @@ One `Dockerfile` makes two images, each with its compose file that also starts C
 | `humanboard:tournament` | `compose.yaml` | A live broadcast of your tournament. Your settings and API key are mounted into it. |
 | `humanboard:demo` | `compose.demo.yaml` | The demo. Games, analysis pack and settings are in the image; nothing to configure. |
 
-Toby is not part of HumanBoard (it is downloaded from its own site), so it is not in the images: both need it on
-the host.
+Toby is not part of HumanBoard (it comes from its own site), so it is not in the images. Each compose file has a
+short `toby` service that downloads it on the first start into a Docker volume and checks it against the site's
+manifest; later starts find it there.
 
-1. Install Docker, then Toby on the host: `sudo bash app/tools/setup_toby.sh <zip> <sha256>` (it goes to
-   `/opt/toby`, which the containers mount read-only).
+**In one command.** On a fresh Ubuntu server, after `git clone` as in [Steps](#steps):
+
+```
+sudo bash deploy/docker-server.sh demo demo.example.org https://example.org
+sudo bash deploy/docker-server.sh tournament live.example.org https://example.org
+```
+
+The script installs Docker if needed, writes `.env`, asks the tournament questions (tournament only, the first
+time), opens the firewall if it is on, and starts everything. The address must already point at the server (DNS):
+Caddy then gets the HTTPS certificate by itself. Without an address the page is served over plain HTTP at the
+server's IP address; the website argument (sites that may show the page in an iframe) can be left out too. Run the
+same command again after `git pull`.
+
+**By hand:**
+
+1. Install Docker.
 2. Point the page's address at the server (DNS) and write it in a file `.env` in this folder:
 
    ```
@@ -139,6 +155,7 @@ the host.
    ```
 
    `EMBEDDED_IN` lists the websites that may show the page in an iframe (space-separated; leave it out if none).
+   `DOMAIN=:80` serves the page over plain HTTP at the server's IP address.
 3. **Tournament:** `bash setup.sh --settings-only` writes `app/settings.toml` (with the same address under
    `domain`). Create `app/secrets.env` with the API key, or empty without the AI coach (`touch app/secrets.env`).
    Then:

@@ -45,5 +45,7 @@ echo "== Starting (the first time it also downloads Toby 2, which takes a few mi
 docker compose -f "$FILE" up -d --build
 docker compose -f "$FILE" logs toby | tail -3
 echo
-echo "Done. The page: ${ADDRESS:+https://$ADDRESS}${ADDRESS:-http://<this server's IP address>}"
+PAGE="http://<IP address of this server>"
+[ -n "$ADDRESS" ] && PAGE="https://$ADDRESS"
+echo "Done. The page: $PAGE"
 echo "Logs: docker compose -f $FILE logs -f app      Status: <page>/api/status"

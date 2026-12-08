@@ -41,12 +41,14 @@ Nothing has to be stored or backed up. All state lives in memory and is rebuilt 
 
 ## Getting started
 
-On a fresh Ubuntu 24.04 server, with the Toby zip in your home folder:
+On a fresh Ubuntu 24.04 server:
 
 ```
 sudo git clone https://github.com/mario-testdome/humanboard.git /srv/humanboard
 cd /srv/humanboard && sudo bash setup.sh
 ```
+
+The wizard downloads Toby 2 from its site and checks it against the site's checksum (about 700 MB).
 
 The setup wizard asks about the tournament, the Lichess broadcast links, the page and the AI coach, installs
 everything, sets up HTTPS and prints the code to embed the page. All answers end up in one plain settings file,
@@ -56,7 +58,8 @@ everything, sets up HTTPS and prints the code to embed the page. All answers end
 replayed in a loop, with their analysis and AI coach texts computed in advance. It works right after installation and
 runs on the smallest server ([sizing](docs/install.md#choosing-a-server), [settings](docs/configuration.md#demo)).
 
-**Docker.** Two images from one Dockerfile: `compose.yaml` for a tournament, `compose.demo.yaml` for the demo
+**Docker.** Two images from one Dockerfile: `compose.yaml` for a tournament, `compose.demo.yaml` for the demo.
+`sudo bash deploy/docker-server.sh demo <address>` sets up a server with Docker in one command
 ([Docker](docs/install.md#docker)).
 
 ## Documentation
