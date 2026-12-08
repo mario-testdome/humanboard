@@ -132,18 +132,31 @@ def move_effect_plus(before, move):
              and after.attackers(not mover, sq)]
     if loose:
         out.append("stops defending and leaves attacked: the " + ", the ".join(loose))
-    if after.piece_at(move.to_square) and hanging(after, move.to_square):
-        out.append(f"the moved piece is {hanging(after, move.to_square)} on {chess.square_name(move.to_square)}")
+    h = hanging(after, move.to_square) if after.piece_at(move.to_square) else None
+    if h in ("undefended", "attacked by a cheaper piece") and after.piece_at(move.to_square).piece_type != chess.PAWN:
+        out.append(f"the moved piece is {h} on {chess.square_name(move.to_square)}")
     return f"{san}: " + ("; ".join(out) if out else "no capture, check or new attack") + "."
 
 
 def reply_text(board, move):
-    """Short description of a reply: capture, check, recapture, double attack (no full attack list)."""
-    s = move_effect_plus(board, move)
-    head, _, rest = s.partition(": ")
-    keep = [p for p in rest.rstrip(".").split("; ") if not p.startswith("attacks ") and not p.startswith("stops")
-            and not p.startswith("no capture")]
-    return head + (f" ({'; '.join(keep)})" if keep else "")
+    """Short description of a reply: capture (and whether it can be taken back), check, mate, double attack."""
+    after = board.copy()
+    after.push(move)
+    parts = []
+    if board.is_capture(move):
+        cap = board.piece_at(move.to_square)
+        parts.append(f"captures the {chess.piece_name(cap.piece_type) if cap else 'pawn'}")
+        rc = recapture_text(board, move)
+        if rc:
+            parts.append(rc)
+    if after.is_checkmate():
+        parts.append("checkmate")
+    elif after.is_check():
+        parts.append("gives check")
+    if board.piece_at(move.from_square).piece_type != chess.KING and "double attack" in move_effect_plus(board, move):
+        parts.append("double attack")
+    san = board.san(move)
+    return san + (f" ({'; '.join(parts)})" if parts else "")
 
 
 def material(board):
@@ -198,9 +211,9 @@ def line_outcome(board, pv_uci, cp_white=None, mate=None, plies=10):
     checks = sum(1 for x in log if x[2])
     promo = next((x[3] for x in log if x[3]), None)
     if mate is not None and n == len(pv_uci[:plies]):
-        return f"ends in mate for {'White' if mate > 0 else 'Black'}" + (f" ({checks} checks on the way)" if checks >= 2 else ""), n
+        return f"ends in mate for {'White' if mate > 0 else 'Black'}" + (f" ({checks} checks on the way)" if checks >= 2 else ""), n, True
     if b.is_checkmate():
-        return f"ends in mate for {SIDE[not b.turn]}", n
+        return f"ends in mate for {SIDE[not b.turn]}", n, True
     m0, m1 = material(board), material(b)
     net = (m1[True] - m1[False]) - (m0[True] - m0[False])  # white's material gain over the line
     out = []
@@ -220,12 +233,20 @@ def line_outcome(board, pv_uci, cp_white=None, mate=None, plies=10):
         out.append(f"{promo} promotes a pawn")
     if checks >= 2:
         out.append(f"{checks} checks: a forcing line")
-    return ("; ".join(out) if out else None), n
+    big = bool(out) and out[0].startswith(("White wins", "Black wins")) and abs(net) >= 3
+    return ("; ".join(out) if out else None), n, big
 
 
-def line_text(board, pv_san, pv_uci, cp_white=None, mate=None):
-    """'Line: <moves>; <outcome>' with exactly the moves the outcome covers (at least 4 shown)."""
-    o, n = line_outcome(board, pv_uci, cp_white, mate)
+QUIET_NEAR = 8  # in a quiet position a line's outcome is told only when it is big and within this many plies
+
+
+def line_text(board, pv_san, pv_uci, cp_white=None, mate=None, quiet=False):
+    """'Line: <moves>; <outcome>' with exactly the moves the outcome covers (at least 4 shown). In a quiet
+    position (quiet=True) the outcome is given only when it is big (mate, or 3 or more pawn units) and near
+    (QUIET_NEAR plies); otherwise only the first four moves, so the text tells the idea, not a far result."""
+    o, n, big = line_outcome(board, pv_uci, cp_white, mate)
+    if quiet and not (big and n <= QUIET_NEAR):
+        return f"Line: {' '.join(pv_san[:4])}."
     shown = pv_san[:max(n, min(4, len(pv_san)))]
     return f"Line: {' '.join(shown)}" + (f"; {o}" if o else "") + "."
 
@@ -283,7 +304,20 @@ def line_net(board, pv_uci, plies=10):
     return (m1[True] - m1[False]) - (m0[True] - m0[False]), b.is_checkmate()
 
 
-def threat_lines(board, sf, threat):
+async def threat_search(sf, fen, nodes=THREAT_NODES):
+    """The same as compute_threat, with the program's own Stockfish wrapper (engines.Stockfish): a dict, or None
+    where a pass means nothing."""
+    b = threat_board(chess.Board(fen))
+    if b is None:
+        return None
+    res = await sf.analyse(None, fen=b.fen(), nodes=nodes, multipv=1)
+    if not res.get("best"):
+        return None
+    return {"uci": res["best"], "san": res["bestSan"], "pv": res["pv"], "pvUci": res["pvUci"], "cp": res["cp"],
+            "mate": res["mate"], "wp": res["wp"], "fen": b.fen()}
+
+
+def threat_lines(board, sf, threat, quiet=False):
     """Facts about the opponent's threat. A threat counts only when it is concrete (mate, material won in the line,
     or a check, a double attack or a piece in trouble right away) and passing would really help the opponent;
     a big gap without anything concrete is the mover's own initiative, not a threat."""
@@ -309,13 +343,13 @@ def threat_lines(board, sf, threat):
         return [f"Threat (computed): {opp} has no serious threat at the moment."], None
     size = "decisive" if mate or net_opp >= 5 or gain >= 0.30 else "large" if net_opp >= 3 or gain >= 0.15 else "small"
     s = (f"Threat (computed, size {size}): if {SIDE[board.turn]} did nothing, {opp} would play {eff} "
-         + line_text(b, threat["pv"], threat["pvUci"], threat.get("cp"), threat.get("mate")))
+         + line_text(b, threat["pv"], threat["pvUci"], threat.get("cp"), threat.get("mate"), quiet))
     return [s], {"uci": threat["uci"], "san": threat["san"], "size": size}
 
 
 # ---- 1-ply and 2-ply: the options with their best replies --------------------------------------------------------
 
-def options_lines(board, sf, t, threat_info):
+def options_lines(board, sf, t, threat_info, quiet=False):
     """At most three options of the player to move, each with a role (best / most popular / trap), how many
     players choose it, the verdict, the best reply and the outcome of the line."""
     if not t or not t.get("moves"):
@@ -364,7 +398,7 @@ def options_lines(board, sf, t, threat_info):
                 if threat_info and ln["pvUci"][1] == threat_info["uci"] and threat_info["size"] in ("decisive", "large") \
                         and ((m and m.get("cls") == "mistake") or (m and (m.get("cpLoss") or 0) >= 150)):
                     s += " It ignores the threat."
-            s += " " + line_text(board, ln["pv"], ln["pvUci"], ln.get("cp"), ln.get("mate"))
+            s += " " + line_text(board, ln["pv"], ln["pvUci"], ln.get("cp"), ln.get("mate"), quiet)
         if m and m.get("wdl"):
             w = m["wdl"]
             s += f" Practical chances after it: White {L.pct(w[0])} / draw {L.pct(w[1])} / Black {L.pct(w[2])}."
@@ -471,33 +505,62 @@ def _richer_effects():
         L.move_effect_text = old
 
 
-def facts_plus(g, ply, a, threat=None):
-    """The structured facts: STORY, LAST MOVE, POSITION, THREAT, OPTIONS, PRACTICAL, then headline and length as in
-    llm.facts. threat: compute_threat() of this position (None: no threat line)."""
+MISSING = object()
+
+
+def icon_hint(g, ply, a, head, threat_info, tt, board):
+    """The icon the code suggests for a coach text (or None), from facts the code is sure of."""
+    sf, t = a.get("sf") or {}, a["toby"]
+    if sf.get("mate") is not None and abs(sf["mate"]) <= 5:
+        return "🏁"
+    if threat_info and threat_info["size"] in ("decisive", "large"):
+        return "⚠️"
+    if head.startswith("Big swing"):
+        return "🔄"
+    if tt:
+        return "⏰"
+    if any(m.get("cls") == "mistake" and m["p"] >= 0.20 for m in t.get("moves") or []):
+        return "🪤"
+    prev = (g.analysis.get(ply - 1) or {}).get("toby") if ply > 0 else None
+    if prev and prev.get("wdl") and t.get("wdl"):
+        es = lambda w: w[0] + w[1] / 2 if (ply - 1) % 2 == 0 else w[2] + w[1] / 2  # the side that just moved
+        if es(prev["wdl"]) < 0.30 and es(t["wdl"]) - es(prev["wdl"]) >= 0.10:
+            return "🛟"
+    return None
+
+
+def facts_plus(g, ply, a, threat=MISSING, coach=True):
+    """The structured facts: STORY, LAST MOVE, POSITION, THREAT, OPTIONS, PRACTICAL, then (coach=True) the
+    headline, length and icon. threat: the threat search of this position (pipeline: a["threat"]; None where a
+    pass means nothing); left out, a["threat"] is used, and without one the THREAT section is left out. In a
+    quiet (REGULAR) moment, lines tell their outcome only when it is big and near (line_text)."""
     sf, t = a.get("sf"), a["toby"]
+    if threat is MISSING:
+        threat = a.get("threat", MISSING)
     board = chess.Board(g.fens[ply])
     wc, bc = g.clocks_before(ply)
-    L_ = []
-    L_.append("STORY")
-    L_.append(f"White: rated {g.white.get('elo') or 'unrated'}, clock {L.clock_text(wc)}. "
-              f"Black: rated {g.black.get('elo') or 'unrated'}, clock {L.clock_text(bc)}. "
-              + ("Time control 90 min + 30 s per move." if (g.base, g.inc) == (5400, 30) else f"Time control {g.base // 60}+{g.inc}."))
-    L_.append(f"{SIDE[board.turn]} to move, move {board.fullmove_number}.")
+    with _richer_effects():
+        key, head = L.moment(g, ply, a)
+    quiet = not key
+    out = ["STORY",
+           f"White: rated {g.white.get('elo') or 'unrated'}, clock {L.clock_text(wc)}. "
+           f"Black: rated {g.black.get('elo') or 'unrated'}, clock {L.clock_text(bc)}. "
+           + ("Time control 90 min + 30 s per move." if (g.base, g.inc) == (5400, 30) else f"Time control {g.base // 60}+{g.inc}."),
+           f"{SIDE[board.turn]} to move, move {board.fullmove_number}."]
     tt = time_text(g, ply, board)
     if tt:
-        L_.append(tt)
+        out.append(tt)
     tp = turning_point(g, ply) if ply > 1 else None
     if tp:
-        L_.append(tp)
+        out.append(tp)
     if ply > 0:
         k = max(0, ply - RECENT_SHOWN)
-        L_.append("Last moves: " + L.numbered(chess.Board(g.fens[k]), g.sans[k:ply]) + ".")
-        for s in recent_play(g, ply):
-            L_.append("Recent play (computed): " + s)
+        out.append("Last moves: " + L.numbered(chess.Board(g.fens[k]), g.sans[k:ply]) + ".")
+        for x in recent_play(g, ply):
+            out.append("Recent play (computed): " + x)
 
     if ply > 0:
-        L_.append("")
-        L_.append("LAST MOVE")
+        out += ["", "LAST MOVE"]
         prev = g.analysis.get(ply - 1, {})
         pt, ps = prev.get("toby"), prev.get("sf")
         uci = g.moves[ply - 1]
@@ -509,73 +572,59 @@ def facts_plus(g, ply, a, threat=None):
             v = pl or m
             if v and v.get("cls"):
                 verdict += f"; verdict {v['mark'] or v['cls']}" if v.get("mark") else f"; verdict {v['cls']}"
-            L_.append(f"{g.sans[ply - 1]}: {verdict}.")
-        L_.append("What it did (computed): " + move_effect_plus(chess.Board(g.fens[ply - 1]), chess.Move.from_uci(uci)))
+            out.append(f"{g.sans[ply - 1]}: {verdict}.")
+        out.append("What it did (computed): " + move_effect_plus(chess.Board(g.fens[ply - 1]), chess.Move.from_uci(uci)))
         if ps and sf:
-            b0, b1 = L.board_word(ps), L.board_word(sf)
-            L_.append(f"With best play: before it {b0}, now {b1}.")
+            out.append(f"With best play: before it {L.board_word(ps)}, now {L.board_word(sf)}.")
             if ps.get("best") and ps["best"] != uci:
                 bb = chess.Board(g.fens[ply - 1])
-                L_.append("Better was (computed): " + move_effect_plus(bb, chess.Move.from_uci(ps["best"])) + " "
-                          + line_text(bb, ps["pv"], ps["pvUci"], ps.get("cp"), ps.get("mate")))
+                out.append("Better was (computed): " + move_effect_plus(bb, chess.Move.from_uci(ps["best"])) + " "
+                           + line_text(bb, ps["pv"], ps["pvUci"], ps.get("cp"), ps.get("mate"), quiet))
 
-    L_.append("")
-    L_.append("POSITION (computed)")
-    L_.append(f"FEN: {g.fens[ply]}")
-    L_.append(L.position_text(board))
-    tac = [s for s in L.tactical_text(board).split("\n")
-           if not s.startswith(("Checks available", "Captures available", "Legal moves"))]
-    L_ += tac
+    out += ["", "POSITION (computed)", f"FEN: {g.fens[ply]}", L.position_text(board)]
+    out += [x for x in L.tactical_text(board).split("\n")
+            if not x.startswith(("Checks available", "Captures available", "Legal moves"))]
     if sf:
-        L_.append(f"With best play: {L.board_word(sf)} ({L.eval_text(sf)}).")
+        out.append(f"With best play: {L.board_word(sf)} ({L.eval_text(sf)}).")
 
-    L_.append("")
-    L_.append("THREAT")
-    tl, tinfo = threat_lines(board, sf, threat)
-    L_ += tl or ["Threat: not computed (few pieces left, where passing a move says little)."]
+    tinfo = None
+    if threat is not MISSING:
+        out += ["", "THREAT"]
+        tl, tinfo = threat_lines(board, sf, threat, quiet)
+        out += tl or ["Threat: not computed (few pieces left, where passing a move says little)."]
 
-    L_.append("")
-    L_.append("OPTIONS")
-    L_ += options_lines(board, sf, t, tinfo)
+    out += ["", "OPTIONS"]
+    out += options_lines(board, sf, t, tinfo, quiet)
 
-    L_.append("")
-    L_.append("PRACTICAL")
-    L_.append("Practical chances for these two players with these clocks: "
-              f"White wins {L.pct(t['wdl'][0])}, draw {L.pct(t['wdl'][1])}, Black wins {L.pct(t['wdl'][2])}.")
+    out += ["", "PRACTICAL",
+            "Practical chances for these two players with these clocks: "
+            f"White wins {L.pct(t['wdl'][0])}, draw {L.pct(t['wdl'][1])}, Black wins {L.pct(t['wdl'][2])}."]
     if ply > 0:
         prev = (g.analysis.get(ply - 1) or {}).get("toby")
         if prev and prev.get("wdl") and max(abs(x - y) for x, y in zip(prev["wdl"], t["wdl"])) >= 0.10:
             w0 = prev["wdl"]
-            L_.append(f"They changed with the last move: before it White {L.pct(w0[0])} / draw {L.pct(w0[1])} / "
-                      f"Black {L.pct(w0[2])}.")
+            out.append(f"They changed with the last move: before it White {L.pct(w0[0])} / draw {L.pct(w0[1])} / "
+                       f"Black {L.pct(w0[2])}.")
         else:
-            L_.append("They hardly changed with the last move.")
+            out.append("They hardly changed with the last move.")
     lv = t.get("level")
     if lv and lv.get("distOwn") and lv.get("distStrong"):
         fmt = lambda d: ", ".join(f"{m['san']} {L.pct(m['p'])}" for m in d[:3] if m["p"] >= 0.03)
-        L_.append(f"Players rated about {lv['own']} choose: {fmt(lv['distOwn'])}; players rated about "
-                  f"{lv['strong']}: {fmt(lv['distStrong'])}.")
-    L_.append(f"Probability that {SIDE[board.turn]} goes wrong now: {L.pct(t['mine'])}.")
+        out.append(f"Players rated about {lv['own']} choose: {fmt(lv['distOwn'])}; players rated about "
+                   f"{lv['strong']}: {fmt(lv['distStrong'])}.")
+    out.append(f"Probability that {SIDE[board.turn]} goes wrong now: {L.pct(t['mine'])}.")
+    if not coach:
+        return "\n".join(out)
 
-    L_.append("")
-    with _richer_effects():
-        key, head = L.moment(g, ply, a)
-    L_.append(f"Headline (what the first sentence names): {head}")
-    L_.append(f"Moment: {'KEY' if key else 'REGULAR'}; length: at most {L.KEY_WORDS if key else L.REGULAR_WORDS} words.")
+    out += ["", f"Headline (what the first sentence names): {head}",
+            f"Moment: {'KEY' if key else 'REGULAR'}; length: at most {L.KEY_WORDS if key else L.REGULAR_WORDS} words."]
     if L.icon_allowed(g, ply):
-        L_.append("Icon: you may start the text with one of these, only if it plainly fits the headline: "
-                  + "; ".join(f"{i} {m}" for i, m in L.ICONS.items()) + ". Otherwise no icon.")
+        hint = icon_hint(g, ply, a, head, tinfo, tt, board)
+        if hint:
+            out.append(f"Icon: start the text with {hint} ({L.ICONS[hint]}).")
+        else:
+            out.append("Icon: start the text with one of these when it fits the headline: "
+                       + "; ".join(f"{i} {m}" for i, m in L.ICONS.items()) + ". Otherwise no icon.")
     else:
-        L_.append("Icon: none (the move's mark is shown next to the text).")
-    return "\n".join(L_)
-
-
-# How the model reads the structured block (added to prompts/common.txt for the "after" variant only).
-PROMPT_ADDENDUM = """
-How to read the facts (they come in sections, in the order a strong player thinks):
-- STORY and LAST MOVE say what just happened. "Better was" is the move the player should have played, with what it would have done.
-- THREAT is what the opponent would do if the player to move did nothing. Size decisive or large: the threat is part of the story; say what is threatened and whether the likely move deals with it. Size small, or "no serious threat": do not mention a threat.
-- OPTIONS gives at most three moves with their role (best, most popular, trap), their best reply and how the line ends. "Only move" means every other move is clearly worse.
-- "Line ... ; <outcome>" is computed from the engine line: use the outcome (who wins what, mate, a forcing line) instead of reading the moves yourself. A plan or idea is only what these lines show; never invent a longer plan or a goal.
-- "(computed)" facts, "Best reply", "Threat" and the line outcomes are your only source for captures, checks, double attacks, what can or cannot be taken back, and what happens next.
-"""
+        out.append("Icon: none (the move's mark is shown next to the text).")
+    return "\n".join(out)

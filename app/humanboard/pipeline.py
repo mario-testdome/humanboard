@@ -16,6 +16,7 @@ import time
 
 import chess
 
+from .coachfacts import threat_search
 from .engines import Stockfish, Toby
 from .features import (apply_reeval, best_option, grade, mark_stronger, reeval_candidates, set_played,
                        toby_summary, update_cp_loss)
@@ -583,8 +584,10 @@ class Pipeline:
         self.stats["reeval_done"] += 1
         return mover if ply % 2 == 1 else mover[::-1]
     async def _refute(self, sf, g, ply, job, a):
-        """If a likely human move (>= 10 %) is dubious or a mistake and not the engine's choice, search the
-        position after it, so the AI description can say *why* the natural move fails."""
+        """The AI coach's extra searches of a position: the opponent's threat (see _threat), then, if a likely human
+        move (>= 10 %) is dubious or a mistake and not the engine's choice, the position after it, so the AI
+        description can say *why* the natural move fails."""
+        await self._threat(sf, g, ply, job, a)
         t, best = a["toby"], (a.get("sf") or {}).get("best")
         cand = next((m for m in t["moves"][:3] if m["p"] >= 0.10 and m["cls"] in ("dubious", "mistake")
                      and m["uci"] != best), None)
@@ -601,6 +604,22 @@ class Pipeline:
             return
         t["refute"] = {"uci": cand["uci"], "san": cand["san"], "fen": b.fen(), "sf": res}
         self.stats["refute_done"] += 1
+
+    async def _threat(self, sf, g, ply, job, a):
+        """What the opponent would play if the side to move passed (Lichess "show threat"): one Stockfish search
+        of the null-move position (stockfish.threat_nodes), kept as a["threat"] for the AI coach's facts (None
+        where a pass means nothing: in check, or few pieces left). Once per position."""
+        if "threat" in a:
+            return
+        t0 = time.time()
+        try:
+            a["threat"] = await threat_search(sf, job["fen"], self.cfg["stockfish"]["threat_nodes"])
+        except Exception:
+            self.stats["threat_errors"] += 1
+            return
+        finally:
+            self.busy["threat"] += time.time() - t0
+        self.stats["threat_done"] += 1
 
     # ---- viewers' own lines (on request, not stored, not published) ------------------------------
     VIEWER_MAX = 12  # queued + running viewer positions; beyond that requests are refused (busy)

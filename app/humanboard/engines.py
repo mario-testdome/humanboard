@@ -28,18 +28,19 @@ class Stockfish:
         _, self.engine = await chess.engine.popen_uci(self.cfg["path"])
         await self.engine.configure({"Threads": 1, "Hash": self.cfg["hash_mb"]})
 
-    async def analyse(self, moves, root=None, nodes=None):
-        """root: search only these moves (uci), one line each (checking given candidate moves)."""
+    async def analyse(self, moves, root=None, nodes=None, fen=None, multipv=None):
+        """root: search only these moves (uci), one line each (checking given candidate moves). fen: search this
+        position instead of the one after moves (the threat search: the side to move passing); multipv: lines."""
         if self.engine is None:
             await self.start()
-        board = chess.Board()
-        for u in moves:
+        board = chess.Board(fen) if fen else chess.Board()
+        for u in ([] if fen else moves):
             board.push_uci(u)
         t0 = time.time()
         # a fixed number of nodes on one thread from an empty hash (game=object() sends ucinewgame): the same position
         # always gets the same result, whatever ran before; movetime_ms is only a safety cap
         limit = chess.engine.Limit(nodes=nodes or self.cfg["nodes"], time=self.cfg["movetime_ms"] / 1000)
-        multipv = len(root) if root else int(self.cfg.get("multipv", 1))
+        multipv = len(root) if root else int(multipv or self.cfg.get("multipv", 1))
         root_moves = [chess.Move.from_uci(u) for u in root] if root else None
         try:
             infos = await asyncio.wait_for(self.engine.analyse(board, limit, multipv=multipv, root_moves=root_moves,

@@ -290,8 +290,16 @@ def moment(g, ply, a):
 
 
 def facts(g, ply, a, coach=True):
-    """Plain-text facts for the model: players, clocks, position, recent moves, engine line, human model; for the
-    coach text (coach=True) also the moment it leads with and its length."""
+    """Facts for the model, in the order a strong player thinks (coachfacts.facts_plus): what just happened, the
+    position, the opponent's threat, the options with their best replies, the practical chances; for the coach
+    text (coach=True) also the moment it leads with, its length and the icon."""
+    from .coachfacts import facts_plus
+    return facts_plus(g, ply, a, coach=coach)
+
+
+def facts_v1(g, ply, a, coach=True):
+    """The earlier plain facts (players, clocks, position, recent moves, engine line, human model), kept for
+    comparisons (tools/facts_ab.py); for the coach text (coach=True) also the moment it leads with and its length."""
     sf, t = a.get("sf"), a["toby"]
     white_to_move = ply % 2 == 0
     mover = g.white if white_to_move else g.black

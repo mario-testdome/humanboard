@@ -348,6 +348,31 @@ def tappable(a, ply, fcfg):
     return out
 
 
+async def add_threats(cfg, pack, engines=4):
+    """The threat search (coachfacts.threat_search, as the pipeline does for a live position) of every pack
+    position that has none yet, so the AI coach texts of an older pack get the THREAT facts too."""
+    from .coachfacts import threat_search
+    from .engines import Stockfish
+    todo = [a for pg in pack["games"] for a in pg["analysis"].values() if "threat" not in a and a.get("fen")]
+    if not todo:
+        return
+    log.info("threat searches for %d positions", len(todo))
+    t0 = time.time()
+
+    async def run(idx, items):
+        sf = Stockfish(cfg, idx)
+        try:
+            for a in items:
+                try:
+                    a["threat"] = await threat_search(sf, a["fen"], cfg["stockfish"]["threat_nodes"])
+                except Exception as e:
+                    log.warning("threat search failed (%s)", e)
+        finally:
+            await sf.close()
+    await asyncio.gather(*(run(i, todo[i::engines]) for i in range(engines)))
+    log.info("threat searches done in %.0f s", time.time() - t0)
+
+
 async def ai_async(cfg, games_path, limit_usd, explanations, redo=False):
     """Write the AI coach texts of every demo position (and with explanations also the texts of a tap on the bar and
     on each arrow) in every interface language into the pack, so the demo never pays for them. Resumable: texts
@@ -411,6 +436,7 @@ async def ai_async(cfg, games_path, limit_usd, explanations, redo=False):
                 save()
                 log.info("%d calls, $%.2f, %.0f s", state["n"], spent(), time.time() - t0)
 
+    await add_threats(cfg, pack)
     jobs = []
     for pg in pack["games"]:
         rg = ReplayGame(pg["group"], pg["pgn"], pg["analysis"])

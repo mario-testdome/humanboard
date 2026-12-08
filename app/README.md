@@ -49,6 +49,7 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 | `humanboard/features.py` | Move classes and marks on the practical-chances scale (against the best option), the played move, chance of a mistake, re-evaluation, "↑" |
 | `humanboard/demo.py` | Demo mode: games replayed in a loop with analysis from a pack; `build` and `ai` commands that make the pack |
 | `humanboard/llm.py` | Facts for the language model (no player names), coach texts and explanations, cost caps |
+| `humanboard/coachfacts.py` | The facts for the AI coach in the order a strong player thinks: last move, position, the opponent's threat (null-move search), options with best replies and how their lines end, practical chances |
 | `humanboard/server.py` | Page, JSON endpoints, per-viewer SSE (`/events` + `/api/sub`), cached gzip game data |
 | `web/` | Widget: `index.html`, `app.js`, `style.css`, `i18n/*.json`; chessground + chessops in `web/vendor` |
 | `prompts/` | AI coach prompts (`common.txt` shared; `system.txt`, `explain.txt`, `position.txt`) |
@@ -64,6 +65,7 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 | `tools/setup_toby.sh [zip] [sha256] [dir]` | Install Toby (unmodified) to `/opt/toby`: downloaded from its site and checked against its manifest unless a zip is given (`tools/get_toby.py`; `TOBY_SITE` sets a mirror); checks that it answers |
 | `python -m humanboard.demo build` / `ai [--limit-usd N] [--explanations]` | Make the demo pack (`demo/<games>.pack.json.gz`): analysis and graphs, then AI coach texts; see the architecture doc |
 | `tools/llm_try.py [n_games] [effort ...]` | Try prompt changes on the running server's current positions |
+| `tools/facts_ab.py [--call]` | Compare coach texts with the earlier plain facts and the current ones on 20 demo positions (`ab/facts_ab.md`) |
 | `tools/fetch_vendor.sh`, `tools/copy_vendor.sh` | Refresh chessground and chessops in `web/vendor` (pinned versions, from npm tarballs) |
 
 **Updating dependencies.**

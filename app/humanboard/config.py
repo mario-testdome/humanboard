@@ -34,6 +34,8 @@ DEFAULTS = {
                   "hash_mb": 64, "instances": None, "multipv": 5,
                   # likely human moves get a search of their own with this many nodes (features.sf_check_min_p)
                   "check_nodes": 600000,
+                  # the threat search for the AI coach: the position with the side to move passing (null move)
+                  "threat_nodes": 300000,
                   # Stockfish processes per Toby worker for those checks (run side by side)
                   "check_engines": 2},
     "toby": {"path": "/opt/toby/Toby/toby", "processes": None, "threads": 3, "timeout_s": 30,

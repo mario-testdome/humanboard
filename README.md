@@ -31,13 +31,39 @@ is analysed too. The interface is in English and Croatian, and each other langua
 | | |
 |---|---|
 | Games | A **Lichess broadcast** of the tournament: one for all groups, or one per group. Any delay set on the broadcast (for example 15 minutes) is respected automatically, because HumanBoard reads the public broadcast. |
-| Server | One rented Linux server for the tournament days. With 16 cores it can follow about 40 classical games; see [sizing](docs/install.md#choosing-a-server). |
+| Server | One rented Linux server for the tournament days. With 16 cores it can follow about 40 classical games; see [How big a server](#how-big-a-server). |
 | Toby 2 | Free download from <https://toby.tribychess.org> (Linux light package, which also contains Stockfish). It is not part of this repository. |
 | Domain | A subdomain such as `live.example.org` pointing at the server, for HTTPS. |
 | Website | Any site that can embed an iframe (Tilda, WordPress, plain HTML). |
 | Optional | An OpenAI or Azure OpenAI API key for the AI coach, with a daily spending cap. |
 
 Nothing has to be stored or backed up. All state lives in memory and is rebuilt from Lichess on restart.
+
+### How big a server
+
+The load grows with **the number of moves played per minute**, so mainly with the number of games and their time
+control. Every new position costs about 13.5 core-seconds of CPU: Toby with its checks about 12, Stockfish about 1.6 (measured
+December 2026). The number of viewers matters little: they get results that are already computed, and the AI coach
+runs at the model provider, not on the server.
+
+Rough guide for classical games (90+30), on **dedicated** cores (a vCPU of a shared server counts as less):
+
+| Games broadcast | Cores | Workers the program starts (Stockfish + Toby) | RAM |
+|---|---|---|---|
+| up to 10 | 4 | 1 + 1 | 4 GB |
+| 20 | 8 | 1 + 2 | 8 GB |
+| 40 | 16 | 2 + 4 | 8 GB |
+| 80 | 32 | 4 + 9 | 16 GB |
+
+- Each row leaves about three times the steady need free. The rest goes to positions that come in bursts (fast
+  opening moves, time trouble, catching up after a restart) and to viewers' own lines, of which at most 12 are
+  analysed at once.
+- **Faster games need more.** A rapid game (for example 15+10) produces moves about five times as fast as a
+  classical one, so count it as about five games. Blitz is not a target.
+- **RAM** is about 1.5 GB per Toby worker plus 1 to 2 GB for the rest.
+- **The demo** computes almost nothing live and runs on the smallest shared server (2 vCPU, 4 GB).
+
+Details and how to check the load during a test: [Choosing a server](docs/install.md#choosing-a-server).
 
 ## Getting started
 

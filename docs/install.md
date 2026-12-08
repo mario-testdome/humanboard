@@ -90,13 +90,14 @@ All analysis runs on the CPU.
   - two extra Stockfish per Toby worker, for checks of likely moves.
 - **Cost of a position** (measured on a 16-core desktop, December 2026): our Stockfish about 1.3 core-seconds; the
   Toby stage about 12, of which Toby itself about 9 (a busy Toby process uses about 3 to 4 cores) and the checks of
-  likely moves about 1.6. With 2 Stockfish and 4 Toby workers both stages handled about 1.45 positions a second, and
+  likely moves about 1.6; the threat search for the AI coach about 0.3 more. With 2 Stockfish and 4 Toby workers both stages handled about 1.45 positions a second, and
   new positions got Toby's result in about 5 s (median) while earlier positions were analysed as well.
 - 40 games need about 0.45 positions a second, so 16 cores leave about three times that for the backfill, viewers'
   own lines and recalculations on the clock.
 - **About 16 dedicated cores** follow 40 classical games (90+30) comfortably. Fewer cores work for fewer games.
   Check `latency_live_s_last10min` during a test.
-- **RAM.** 8 GB is enough.
+- **RAM.** About 1.5 GB per Toby worker plus 1 to 2 GB, so 8 GB for 16 cores. The README has a
+  [rough table](../README.md#how-big-a-server) by number of games.
 - **Disk.** Toby needs about 2 GB.
 - **Virtual servers** often report every vCPU as a core. The wizard's check prints the worker counts. If they look
   wrong, set `cores` under `[advanced]` to the number of cores you pay for.

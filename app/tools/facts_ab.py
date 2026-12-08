@@ -1,5 +1,5 @@
-"""Compare the AI coach text with today's facts (llm.facts) and with the structured facts (coachfacts.facts_plus)
-on demo positions: 10 key moments and 10 quiet ones by default.
+"""Compare the AI coach text with the earlier plain facts (llm.facts_v1, prompts without "How to read the facts") and
+with the structured facts in use now (llm.facts) on demo positions: 10 key moments and 10 quiet ones by default.
 
 Usage (from app/):
   python tools/facts_ab.py                      # facts only, no AI calls (free): writes ab/facts_ab.md
@@ -23,7 +23,7 @@ APP = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP))
 from humanboard import config as config_mod  # noqa: E402
 from humanboard import llm as L  # noqa: E402
-from humanboard.coachfacts import PROMPT_ADDENDUM, compute_threat, facts_plus  # noqa: E402
+from humanboard.coachfacts import compute_threat, facts_plus  # noqa: E402
 from humanboard.demo import ReplayGame, pack_path  # noqa: E402
 from humanboard.state import Tournament  # noqa: E402
 
@@ -84,8 +84,9 @@ async def run(args):
         desc.page_langs = ["en"]  # English only: the comparison is about content, not translation
         if not desc.key:
             sys.exit("No API key for the AI coach (app/secrets.env).")
-        task = (APP / "prompts" / "system.txt").read_text(encoding="utf-8")
-        system_after = desc.system.replace(task, PROMPT_ADDENDUM.strip() + "\n\n" + task)
+        # the earlier prompt: the same, without the section on reading the structured facts
+        start = desc.system.index("How to read the facts")
+        system_before = desc.system[:start] + desc.system[desc.system.index("Plain language:", start):]
     rows, spent = [], 0.0
     session = aiohttp.ClientSession() if args.call else None
     try:
@@ -96,14 +97,14 @@ async def run(args):
                 t0 = time.time()
                 threat = compute_threat(engine, board)
                 threat_ms = round((time.time() - t0) * 1000)
-                before, after = L.facts(g, ply, a), facts_plus(g, ply, a, threat)
+                before, after = L.facts_v1(g, ply, a), facts_plus(g, ply, a, threat)
                 row = {"kind": kind, "game": f"{g.white.get('name')} - {g.black.get('name')}", "key": g.key, "ply": ply,
                        "move": f"{(ply - 1) // 2 + 1}{'.' if (ply - 1) % 2 == 0 else '...'}{g.sans[ply - 1]}",
                        "fen": g.fens[ply], "headline": head, "threat_ms": threat_ms,
                        "facts_before": before, "facts_after": after,
                        "chars_before": len(before), "chars_after": len(after)}
                 if args.call and spent < args.limit_usd:
-                    for name, user, system in (("before", before, None), ("after", after, system_after)):
+                    for name, user, system in (("before", before, system_before), ("after", after, None)):
                         try:
                             text, cost = await desc.call(session, user, system)
                             spent += cost
