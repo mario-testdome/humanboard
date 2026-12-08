@@ -154,7 +154,7 @@ Both stages share one `JobQueue` design with four levels, served in this order:
 
 | Level | What |
 |---|---|
-| `view` | What viewers are looking at right now, first come first served: the game position on a viewer's board, a viewer's own line, the "by rating" graph, data for the AI coach. Each viewer looks at whatever they like; their requests queue together (own lines and the rest are refused as busy past 12 at once). |
+| `view` | What viewers are looking at right now, first come first served: the game position on a viewer's board, a viewer's own line, the "moves by rating" graph, data for the AI coach. Each viewer looks at whatever they like; their requests queue together (own lines and the rest are refused as busy past 12 at once). |
 | `shown` | What screens show anyway: the current position of every game and the final position of finished games. |
 | `watched` | The other positions of games someone has open; the moves after the viewed one first. |
 | `back` | Everything else (backfill). |

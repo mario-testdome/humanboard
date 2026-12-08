@@ -20,3 +20,6 @@ CLAUDE.md
 .claude/
 .vscode/
 .idea/
+
+# coach-facts comparison reports (tools/facts_ab.py)
+app/ab/

@@ -127,7 +127,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .ai { margin: 8px 10px; padding: 10px 12px 11px; background: var(--soft); border-left: 3px solid var(--red); border-radius: 6px; }
 .ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
 .ai-tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.ai-tab { border: 0; background: #fff; color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 4px 10px; cursor: pointer; }
+.ai-tab { border: 0; background: #fff; color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
 .ai-tab + .ai-tab { border-left: 1px solid var(--line); }
 .ai-tab.on { background: var(--red); color: #fff; }
 /* room for about three lines of text, so a note ("writing…") turning into the text moves little below it */

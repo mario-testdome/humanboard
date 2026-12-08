@@ -19,7 +19,7 @@ For every position of every game it shows:
   beats what players of that rating usually manage. **↑** marks the move that stronger players choose clearly more
   often.
 - **On request**:
-  - a "by rating" graph showing how the choice of move changes from rating 1000 to 2800;
+  - a "moves by rating" graph showing how the choice of move changes from rating 1000 to 2800;
   - **AI coach** texts in plain language from any OpenAI-compatible model. The facts come from the engines; the
     language model only puts them into words.
 
