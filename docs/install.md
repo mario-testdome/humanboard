@@ -171,8 +171,11 @@ same command again after `git pull`.
    ```
 
    The demo image has the settings of `app/settings-demo.example.toml` (AI coach off: the coach texts of the demo
-   positions are in the pack and need no key). For your own title, language or AI coach, write `app/settings.toml`
-   and `app/secrets.env` and uncomment their two lines in `compose.demo.yaml`.
+   positions are in the pack and need no key). For your own title, language or AI coach, run
+   `sudo bash setup.sh --settings-only` (choose the demo) and start it with
+   `docker compose -f compose.demo.yaml -f deploy/compose.demo-settings.yaml up -d --build`;
+   `deploy/docker-server.sh` does this by itself when `app/settings.toml` exists. The API key reaches the container
+   as an environment variable from `app/secrets.env`.
 4. Logs: `docker compose logs -f app` (add `-f compose.demo.yaml` before `logs` for the demo). After changing the
    settings: `docker compose restart app`. After `git pull`: run the `up -d --build` command again.
 
