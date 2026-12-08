@@ -280,7 +280,8 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 - **Viewer's own moves.** Viewers can move pieces to try their own line (`POST /api/line`); "Back to game" returns
   to the broadcast. A line gets Stockfish only. Toby is a model of human play and is reliable only in positions
   humans reach: after a viewer left the queen hanging (Veverec – Vidaković, 33.Qd4), it gave the capture about 10 %,
-  and Toby 2 Accurate did no better. So the panel says that Toby and the AI coach follow the game, and the AI coach,
+  and Toby 2 Accurate did no better. The chances row keeps only the engine's score, the panel says that human moves, practical chances and the
+  AI coach follow the game, and the AI coach,
   explanations and "moves by rating" refuse lines (`409 {line: true}`).
 - **Languages.** `web/i18n/*.json`; English is the fallback for missing keys.
 
