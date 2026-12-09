@@ -172,7 +172,7 @@ A setting belongs to the section above it, so `backfill` goes under `[advanced]`
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `cores` | detect | Number of physical cores. The numbers of engine workers follow from it. Set it when a virtual server reports its cores wrongly (see `derived` in `/api/status`). |
+| `cores` | detect | Number of physical cores. The numbers of engine workers follow from it (see [Processes and threads](architecture.md#processes-and-threads)). Set it when a virtual server reports its cores wrongly (see `workers` in `/api/status`). |
 | `backfill` | `true` | Analyse every position of every game. `false`: only current positions, final positions and positions someone is viewing; for an undersized server. |
 | `log_dir` | `app/logs` | Folder for `humanboard.log` (20 MB per file, 3 old files kept). |
 
@@ -181,24 +181,39 @@ A setting belongs to the section above it, so `backfill` goes under `[advanced]`
 | Setting | Default | Meaning |
 |---|---|---|
 | `path` | `/opt/toby/Toby/stockfish/stockfish` | The Stockfish inside the Toby package. |
-| `instances` | cores / 8, rounded up | Stockfish workers, one thread each. |
-| `multipv` | `5` | Lines searched per position; moves almost as good as the best become extra blue arrows. |
-| `nodes` | `800000` | Nodes per position, shared by all lines. |
+| `instances` | from the machine | Stockfish workers, one thread each: every core Toby does not need. |
+| `multipv` | `3` | Lines searched per position; moves almost as good as the best become extra blue arrows. |
+| `nodes` | `3000000` | Nodes per position, shared by all lines (about 1M per line). |
 | `movetime_ms` | `10000` | Safety cap per search. Searches are limited by `nodes`, so the same position always gets the same result; the cap only matters on an overloaded machine. |
 | `hash_mb` | `64` | Hash per worker. |
-| `check_nodes` | `600000` | Nodes for the separate search of each likely human move. |
-| `check_engines` | `2` | Stockfish processes per Toby worker for those searches, run side by side. |
+| `check_nodes` | `1000000` | Nodes for the separate search of each move shown that is not among the position's own lines. |
+| `threat_nodes` | `300000` | Nodes for the threat search (for the AI coach). |
 
 ### [advanced.toby]
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `path` | `/opt/toby/Toby/toby` | Toby program. |
-| `processes` | (cores − Stockfish workers) / 3 | Toby workers. |
-| `threads` | `3` | Threads per Toby worker. |
+| `path` | `auto` | Toby program; `auto`: the `package` from `/opt/toby-full/Toby/toby` or `~/toby-full/Toby/toby` (Full), `/opt/toby/Toby/toby` (Light). |
+| `package` | `auto` | `full` (can use an NVIDIA GPU), `light` (CPU only, smaller) or `auto`: Full when there is an NVIDIA GPU, else Light. |
+| `device` | `auto` | `auto`: the GPU when there is one and Toby can use it; `cpu`; `gpu` (refuses to start without one). |
+| `processes` | from the machine | Toby workers. |
+| `threads` | `2` on a GPU, `3` on a CPU | Network threads per Toby worker. |
+| `calibrate` | `true` | Measure this machine's speeds at start (about a minute) to size the workers and the timers; `false` uses the numbers measured on 9. 12. 2026. |
 | `timeout_s` | `30` | A Toby call taking longer is cancelled and Toby restarted. |
-| `stronger_gap` | `200` | The "↑" mark and the AI coach compare with players this many rating points stronger; `0` turns this off. |
+| `stronger_gap` | `200` | The AI coach compares with players this many rating points stronger; `0` turns this off. |
 | `reclock_min_s`, `reclock_share` | `120`, `0.10` | The current position is computed again once the player to move has used at least this many seconds and this share of their clock, because practical chances depend on the clock. |
+
+### [advanced.timing]
+
+The time budget from a move to everything on the viewer's screen (see [Analysis of a position](architecture.md#analysis-of-a-position)).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `total_s` | `10` | Budget at the 90th percentile. |
+| `ai_p90_s`, `margin_s` | `5.1`, `0.5` | AI coach latency (p90 of the 664 demo texts) and the stream's share. The marks are due `total_s − ai_p90_s − margin_s` after a move. |
+| `deep_wait_s` | measured | How long Toby's deepened answer is awaited after its first one (`marks − first-answer p90`, clamped to `deep_wait_min_s`..`deep_wait_max_s`, 0.5–5 s). |
+| `backlog_s` | measured | When live positions wait in Toby's queue longer than this, Toby gives its first answer only until the queue is short again. |
+| `first_p90_s`, `deep_p90_s` | `0.6`, `1.8` | Used when the calibration is off. |
 
 ### [advanced.features]
 
@@ -209,18 +224,12 @@ much expected score it gives away compared with the best option the player had (
 | Setting | Default | Meaning |
 |---|---|---|
 | `marks` | `[0.05, 0.10, 0.15]` | Expected score given away for ?!, ? and ??. ?! gives a yellow arrow; ? and ?? give red arrows. |
-| `near_best_cp` | `30` | A move within this many centipawns of Stockfish's best move gets no mark. |
-| `find_gain`, `find_max_prob` | `0.03`, `0.15` | "!" for an unmarked move at least 3 points better than what players of this rating score in the position on average, and chosen by fewer than 15 % of them. |
-| `find_min_ply` | `16` | No "!" before this half-move (16 = from move 9): in the opening a rare good move is usually just preparation. |
-| `stronger_gain` | `0.05` | "↑" on a move that stronger players choose at least 5 points and 1.5 times more often. |
-| `sf_check_min_p` | `0.05` | Moves chosen by at least 5 % of players get their own Stockfish search. |
-| `reeval_gap` | `0.08` | Where that search and Toby disagree about a move by at least this much, Toby computes the position after the move. |
-| `reeval_max` | `2` | At most this many such moves per position. |
+| `praise`, `praise_min_ply` | `[0.05, 0.10]`, `12` | ! and !! for a move within `marks[0]` of the best option that scores this much more than players of this rating score in the position on average, from this half-move on. |
+| `arrows`, `arrow_min_p` | `3`, `0.02` | Human arrows: the likeliest moves with at least this probability, at most this many (plus ! and !! moves). |
 | `engine_close_wp`, `engine_max` | `0.03`, `3` | Extra engine arrows: moves within 3 % winning chances of the best, at most 3. |
 | `minefield_glow` | `0.25` | Chance of a mistake from which the red glow around the board starts. |
 | `max_moves_sent` | `8` | Most likely moves sent to the page per position. |
 | `tempting_gap` | `0.05` | A marked move that Toby's first instinct liked this much more than its final choice is called tempting (for the AI coach). |
-
 ### [advanced.rating]
 
 `unrated_by_group`: a different rating for unrated players per group, e.g. `unrated_by_group = { A = 1900 }`.

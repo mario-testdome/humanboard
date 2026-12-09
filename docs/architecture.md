@@ -70,25 +70,40 @@ changes, Toby's results for that game are dropped and computed again.
 
 ## Analysis of a position
 
-Each position goes through Stockfish, then Toby.
+A new position goes to our Stockfish and to Toby at the same time (two queues, see below), and viewers get each part
+as soon as it is there:
 
-1. **Stockfish** (`multipv` lines sharing `nodes`, both in `[advanced.stockfish]`): evaluation, best move, lines. Published at once, so
-   the bar and blue arrows appear before Toby is done. Every search is limited by nodes, on one thread, from an
-   empty hash, so a position always gets the same result whatever ran before (`movetime_ms` is only a safety cap).
-   The Stockfish used is the one shipped with Toby.
-2. **Toby 2** with both ratings, the time control and the clocks at that moment. The clock of the player to move
-   runs down while they think. The program sends `go infinite` and takes Toby's first final block, which holds
-   per-move W/D/L. It returns:
+1. **Toby's first answer** (about 0.5 s on a GPU, 1–2 s on a CPU): Toby 2 with both ratings, the time control and
+   the clocks at that moment (the clock of the player to move runs down while they think). The program sends
+   `go infinite` and reads Toby's final blocks, which hold per-move W/D/L:
    - the probability of each move for these players;
    - the practical chances (W/D/L) of the position;
    - each move's W/D/L.
-3. **Move quality** (below): Stockfish checks of the likely moves and, where needed, Toby once more after a move.
-4. **↑**: two quick rating-only distributions from Toby (`toby level ... dist`), for the player's rating and for
-   `stronger_gap` points more, in the same Toby process right after step 2 (about 0.2 s each). Step 2's move
-   probabilities cannot stand in for the first one: they also depend on the clocks and the opponent, so only two
-   rating-only distributions compare like with like.
-5. The result is published to viewers of that game. The game list gets only the chances of current positions.
+   The first block is published at once with the arrows and the chances but no marks (`final: false`), and it queues
+   our Stockfish's checks of the moves it shows.
+2. **The engine** (our Stockfish, `multipv` lines sharing `nodes`, both in `[advanced.stockfish]`): evaluation, best
+   move, lines. Every search is limited by nodes, on one thread, from an empty hash, so a position always gets the
+   same result whatever ran before (`movetime_ms` is only a safety cap). The Stockfish used is the one shipped with
+   Toby. Then, for the AI coach, the threat search (the opponent's move if the side to move passed).
+3. **Toby's final answer, with the marks.** With its Deepening option (on), Toby then evaluates the positions after
+   its three likeliest moves and its best move, blends them into those moves' values (fitted on game results) and
+   sends a second, updated block. The program waits for it at most `deep_wait_s` (see "Time budget"), else it keeps
+   the first block (`deep: false`). Its moves are graded (Move quality, below), the move played from here and the
+   one that led here too, and the result is published (`final: true`).
+4. **Checks** (our Stockfish, `check_nodes`, one search per move): the moves shown (`features.check_set`) that are
+   not among the engine's own lines. They start with Toby's first answer, run while Toby deepens, and the final
+   answer queues any move it adds. Their lines are what a tap on an arrow shows and what the AI coach uses
+   (`sfCheck`, `cpLoss`); each finished check updates the position. They never change a mark.
+5. The game list gets only the chances of current positions.
 
+**Time budget.** From a move to everything on the viewer's screen (Toby's first answer, the engine, the marks, an AI
+text asked for at once) should take at most `timing.total_s` (10 s) at the 90th percentile. The AI coach needs up to
+`ai_p90_s` (p90 of the 664 demo texts: 5.1 s; median 2.9 s) and the stream `margin_s` (0.5 s), so the marks are due
+`marks_s` = 4.4 s after a move. Toby's deepened answer is awaited `deep_wait_s` = `marks_s` − p90 of the first
+answer (clamped to 0.5–5 s). When live positions wait in Toby's queue longer than `backlog_s` = `marks_s` − p90 of
+the first answer − p90 of the deepening, Toby answers with its first block only (backlog relief, `/api/status`
+`mode: relief`) until the queue is short again; no position is skipped. The p90s are measured at start (Processes,
+below); on Mario's machine (RTX 4060, 4 Toby processes) the timers are 3.8 s and 2.0 s.
 **Recalculation on the clock.** Practical chances depend on the clock. The current position of an ongoing game is
 given to Toby again once the player to move has used at least `reclock_min_s` seconds and `reclock_share` of the
 clock they had at the last calculation. That moment is known in advance, so each game has one timer set for it:
@@ -106,9 +121,7 @@ points or more, AI texts written for the old chances are dropped.
 - **Stockfish**, by position. The refutation line for the AI coach and a viewer's "explain" search the position
   after a likely move; if that move is played, it is the next position's search.
 - **Toby**, by game, ply and position, with the ratings and clocks it was given. Reused while both clocks are within
-  the recalculation rule above. A move's re-evaluation is Toby's analysis of the position after it, so when the
-  move is played the next position starts with Toby's answer. In the backfill, later positions come first, and an
-  earlier position's re-evaluation of the move that was played finds the later position's answer.
+  the recalculation rule above.
 
 ### Move quality
 
@@ -117,37 +130,23 @@ throw away practical chances that a player of this strength had? So a move is ju
 chances for these two players with these clocks (Toby), never by Stockfish's evaluation.
 
 - **A move's value** is the expected score (wins plus half the draws) of the player to move after it, from Toby's
-  per-move W/D/L.
-- **The best option** is the highest value among the moves whose value is sure: likely moves (probability ≥
-  `sf_check_min_p`, checked as below), moves within `near_best_cp` of Stockfish's best, and the move played.
-- **Marks.** How much a move gives away against the best option ("drop") gives the mark: ?!, ?, ?? at `marks`
-  (`[advanced.features]`, the same thresholds as Lichess uses on its winning-chances scale). A move that most
-  players of this rating choose is marked too if it throws chances away; one that hardly changes the practical
-  result (for example in a position that is already decided for these players) is not, however much Stockfish
-  dislikes it. A move within `near_best_cp` of Stockfish's best move is never marked: a coach does not call one of
-  the best moves an error. "!" goes to a rarely chosen move that clearly beats what players of this rating score in
-  the position on average. The arrow colours follow: green keeps the chances, yellow is ?!, red is ? or ??.
+  per-move W/D/L in its final answer: for its likeliest moves and its best move already deepened by Toby itself.
+  A played move Toby did not list gets Toby's chances in the position after it (`after: true`).
+- **The best option** B is the listed move with the highest value.
+- **Marks** (`[advanced.features]`): ?!, ?, ?? when a move gives away at least 5, 10, 15 points of expected score
+  against B (`marks`, the thresholds Lichess uses on its winning-chances scale). A move most players of this rating
+  choose is marked too if it throws chances away; one that hardly changes the practical result (for example in a
+  position already decided for these players) is not, however much Stockfish dislikes it. From half-move
+  `praise_min_ply` (12) on, a move within 5 points of B gets ! or !! when it scores 5 or 10 points more than what
+  players of this rating score here on average (`praise`). The arrow colours follow: green keeps the chances,
+  yellow is ?!, red is ? or ??.
+- **The played move** is graded from the same values as its arrow, so its arrow and its mark in the move list agree.
 - **Chance of a mistake** (the red glow) is the total probability of the red moves.
 
-Toby values each candidate move with a quick Stockfish check of its own, which can miss a refutation a few moves deep.
-So:
-
-1. **Stockfish check.** Every move with probability ≥ `sf_check_min_p`, except Stockfish's best, gets its own search
-   (`check_nodes`, restricted to that move). This line is also what a tap on the arrow shows.
-2. **Candidates.** Where the win-probability loss in that search and Toby's drop differ by ≥ `reeval_gap`, the move
-   is a candidate (at most `reeval_max`, the likeliest first).
-3. **Re-evaluation.** Toby computes the position after each candidate (the mover gets the increment) and the move
-   gets those W/D/L (`reeval: true`). A position that is over is scored directly. Toby's values of moves from the
-   position before and its chances in the position after a move agree on average (in the demo games the median
-   difference was 0.003 over 597 played moves), so no correction is applied.
-4. **The played move.** Once the next position has Toby's analysis, the move that was played gets Toby's chances
-   there (`toby.played`, also when the move was not among the moves listed): one move deeper than its value from
-   before, and the chances the viewers see after it. Its arrow in the position before and its mark in the move list
-   then agree. Before it keeps a ? or ??, Toby also computes the position after the best option, so both sides of
-   the comparison are valued the same way (one extra Toby call, only for such a mark).
-
-The checks and re-evaluations are kept when the position is recalculated for the clock.
-
+Toby's printed "score cp" is its own W/D/L turned into centipawns, not a Stockfish value (Toby's source,
+`toby_uci.py` `q_to_cp`), so it is not used. Toby's internal Stockfish (150k nodes on every move, 250k on the
+candidates) only shapes the move probabilities; a move's W/D/L comes from its network on the position after the
+move, and Deepening is Toby's own, calibrated way of looking one move further.
 ## Queue and priorities
 
 Both stages share one `JobQueue` design with four levels, served in this order:
@@ -287,14 +286,24 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 
 ## Processes and threads
 
-- Stockfish workers: S = ceil(C / 8), one thread each.
-- Toby workers: N = (C − S) // 3, each a Toby process with `threads` network threads (`[advanced.toby]`).
-- Each Toby worker also has `check_engines` Stockfish processes of its own (one thread each, started on first use)
-  for the move checks, run side by side, and the refutation lines. The "↑" distributions run in the Toby process
-  meanwhile.
-- Why this split: a position costs our Stockfish about 1.3 core-seconds and the Toby stage about 12 (Toby about 9,
-  its checks about 1.6). Measured with 4 Stockfish workers, Stockfish ran far ahead of Toby (3.0 against 1.2
-  positions a second); with 2, and the checks side by side, both stages handle about 1.45 a second. `/api/status`
-  shows `busy_s`, the engine seconds per step, to check the balance on the real server.
+`hardware.py` sizes the workers for the machine, at start:
+
+- **Device.** Toby Full ships the CUDA libraries and runs its network on an NVIDIA GPU when the system has one
+  (`nvidia-smi`, unless `CUDA_VISIBLE_DEVICES` hides it); Toby Light runs on the CPU only (a GPU next to it is
+  reported, not used). `toby.package = "auto"` takes Full when there is a GPU, else Light; `toby.device`
+  (auto / cpu / gpu) can force the device.
+- **Calibration** (`toby.calibrate`, about a minute): one Stockfish and one Toby on six fixed positions measure the
+  core-seconds per position of our Stockfish's job (search, a check, the threat search) and of Toby (with its
+  internal Stockfish), Toby's p90 times and the video memory a Toby process takes. Without it, the numbers measured
+  on 9. 12. 2026 are used (Ryzen 9 5950X + RTX 4060: Stockfish 3.7 core-s; Toby 2.2 core-s on the GPU, 12.8 on the
+  CPU; 1.35 GB video memory per Toby process).
+- **Split.** One core stays free for the server. The rest is split in the ratio of the two stages' costs; Toby gets
+  its share divided by the cores one Toby process keeps busy, at most what the video memory holds (1 GB spare), and
+  every core left goes to Stockfish (one thread per instance). Measured: 4 Toby processes on an RTX 4060 give 84–92
+  positions a minute; a 40-board 90+30 round averages about 30 a minute with peaks about three times that.
+- **Overrides.** `cores`, `toby.processes`, `toby.threads`, `stockfish.instances` and the `timing` values set in the
+  settings win. `/api/status` shows the outcome (`workers`, `timers`), the latencies from the move (`first`, `sf`,
+  `marks`, `checks`, `done`), `busy_s` (engine seconds per step), `mode` and `queue_max_live`.
+- Viewer requests ("moves by rating", the AI coach's comparison) run in the Toby processes between positions.
 - If a Toby call fails or times out, the process is killed and restarted; that job is skipped.
 - A fatal error ends the program with exit code 1, and systemd restarts it.
