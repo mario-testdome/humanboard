@@ -1,16 +1,22 @@
-"""The machine and how it is shared: physical cores, an NVIDIA GPU (if any) and whether the installed Toby can use
-it, and from those the number of Toby processes and Stockfish instances that keep both stages equally busy.
+"""The machine and how it is shared: its vCPUs, an NVIDIA GPU (if any) and whether the installed Toby can use it, and
+from those the number of Toby processes and Stockfish instances that keep both stages equally fast.
 
 Each position goes through both stages side by side (pipeline.py): Toby (its answer with the Deepening option) and
-our Stockfish (the position's search, then the checks of the moves shown and the threat search). The split makes
-both stages finish about as many positions per second, within the cores of the machine:
-    stockfish_instances / SF_S  =  toby_processes / toby_wall          (equal throughput)
-    toby_processes * toby_cores + stockfish_instances  <=  cores - RESERVE_CORES
-On a GPU, Toby's network runs on the card (video memory per process: TOBY_VRAM_MB) and each process mostly waits for
-its own internal Stockfish, about one core; on a CPU each process uses its toby.threads cores.
-Measured 9. 12. 2026 (Ryzen 9 5950X, RTX 4060 8 GB, demo positions with real ratings and clocks, Toby 2.0 Full,
-deepened answer; see docs/architecture.md, "Sizing"). Any value set in the settings wins over the plan.
+our Stockfish (the position's search; in "eager" facts mode also the checks of the moves shown and the threat
+search). Servers expose vCPUs, and whether two of them share a physical core is not reliably known (lscpu's threads
+per core is only a hint), so the split is chosen empirically:
+  1. one Stockfish and one Toby, alone, on the CALIBRATION positions: seconds and vCPU-seconds per position, Toby's
+     video memory per process;
+  2. from those, for every number of Toby processes p (within the vCPUs left after RESERVE_CORES and the video
+     memory), the Stockfish instances s that fit beside it, and the positions per minute each stage would do;
+  3. the SPLIT_P best p of step 2, each with Stockfish on all, 3/4 and 1/2 of the vCPUs left (SPLIT_S: a vCPU may
+     be half a core), run side by side for SPLIT_TEST_S seconds each; the split with the highest
+     min(Toby positions/min, Stockfish positions/min) is used. Its Toby times give the wait timers.
+Measured 9. 12. 2026 (Ryzen 9 5950X 16 cores / 32 threads, RTX 4060 8 GB, demo positions with real ratings and
+clocks, Toby 2.0, deepened answer; see docs/architecture.md, "Processes and threads"). Any value set in the settings
+wins over the plan.
 """
+import asyncio
 import logging
 import time
 import math
@@ -22,21 +28,26 @@ from pathlib import Path
 log = logging.getLogger("hardware")
 
 # where each Toby package is looked for (toby.path = "auto"): Full ships the CUDA libraries (GPU or CPU), Light is
-# CPU only and smaller
+# CPU only and smaller (on a CPU both give identical answers at the same speed, measured on 50 positions)
 TOBY_PATHS = {"full": ("/opt/toby-full/Toby/toby", "~/toby-full/Toby/toby"), "light": ("/opt/toby/Toby/toby",)}
-# Costs per position measured 9. 12. 2026 (Ryzen 9 5950X, RTX 4060 8 GB, 50 demo positions; used when the start-up
-# calibration is off or fails): sf = our Stockfish's job (search 3M nodes + checks 1M + threat 300k, one thread),
-# toby = core-seconds of a Toby process (with its internal Stockfish), toby_wall = its seconds per position,
-# first_p90 / deep_p90 = p90 of its first answer and of the deepening after it (4 processes), vram = MB per process.
+# Costs per position measured 9. 12. 2026 (used when the start-up calibration is off or fails), one process alone:
+# sf / sf_wall = vCPU-seconds / seconds of our Stockfish's job in eager facts mode (search 3M nodes + about two
+# checks of 1M + threat 300k, one thread; the search alone, the lazy mode's job, is SF_MAIN_SHARE of it),
+# toby / toby_wall = vCPU-seconds / seconds of a Toby process (with its internal Stockfish), first_p90 / deep_p90 =
+# p90 of its first answer and of the deepening after it under load, vram = MB per process.
 COSTS = {
-    "gpu": {"sf": 3.7, "toby": 2.2, "toby_wall": 2.0, "first_p90": 0.6, "deep_p90": 1.8, "vram": 1400},
-    "cpu": {"sf": 3.7, "toby": 12.8, "toby_wall": 2.1, "first_p90": 1.7, "deep_p90": 5.4, "vram": 0},
+    "gpu": {"sf": 4.1, "sf_wall": 4.1, "toby": 3.0, "toby_wall": 1.5, "first_p90": 0.7, "deep_p90": 1.8, "vram": 850},
+    "cpu": {"sf": 4.1, "sf_wall": 4.1, "toby": 13.8, "toby_wall": 2.25, "first_p90": 1.5, "deep_p90": 4.7, "vram": 0},
 }
-# One process measured alone is faster than several side by side: p90 with 4 processes / p90 alone (same run)
+SF_MAIN_SHARE = 0.75
+# One process measured alone is faster than several side by side: p90 with 4 processes / p90 alone (same run); only
+# used when the split test did not measure the times under load
 LOAD = {"gpu": 1.4, "cpu": 2.3}
 VRAM_SPARE_MB = 1024  # left free on the card
-RESERVE_CORES = 1     # the web server, the broadcast stream, the AI calls
-# calibration positions (half-moves from the start): openings into typical middlegames, one warm-up first
+RESERVE_CORES = 1     # vCPUs for the web server, the broadcast stream, the AI calls
+SPLIT_TEST_S = 15     # seconds each candidate split runs in the calibration
+SPLIT_P = 2           # Toby process counts tried (the model's best), each with Stockfish on SPLIT_S of the vCPUs left
+SPLIT_S = (1.0, 0.75, 0.5)  # (vCPUs may be hyperthreads: fewer Stockfish instances can do more)# calibration positions (half-moves from the start): openings into typical middlegames, one warm-up first
 CALIBRATION = [
     "e2e4",
     "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3 d7d6 c2c3 e8g8 h2h3 c6a5 b3c2 c7c5 d2d4 d8c7",
@@ -61,6 +72,13 @@ def find_toby(package="auto", device="auto"):
             if q.exists():
                 return str(q)
     return TOBY_PATHS["light"][0]
+
+def vcpus() -> int:
+    """vCPUs this process may use (its CPU affinity: taskset, a container's cpuset), else all the system has."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 2
 
 def physical_cores() -> int:
     """Number of physical cores this process may use (Linux /proc/cpuinfo and the CPU affinity, e.g. taskset or a
@@ -135,36 +153,60 @@ def device(cfg, gpu_list=None, cuda=None):
     return "cpu", None, note
 
 
-def plan(cfg, costs=None, cores=None, gpu_list=None, cuda=None) -> dict:
+def facts_mode(cfg, dev) -> str:
+    """stockfish.facts: eager (checks, threat and refutation for every live position) or lazy (only for a position
+    whose AI text or arrow explanation is asked for); auto = eager with a GPU (vCPUs to spare), lazy on a CPU."""
+    m = str(cfg["stockfish"].get("facts") or "auto").lower()
+    return m if m in ("eager", "lazy") else ("eager" if dev == "gpu" else "lazy")
+
+
+def candidates(c, budget, vram_cap=None) -> list:
+    """Every split (p Toby processes, s Stockfish instances) that fits budget vCPUs, best first by the model:
+    Toby p / toby_wall positions a second using p * toby / toby_wall vCPUs, Stockfish s / sf_wall a second using s."""
+    rate = max(0.5, c["toby"] / c["toby_wall"])  # vCPUs one Toby process keeps busy
+    pmax = max(1, int((budget - 1) // rate))
+    if vram_cap:
+        pmax = min(pmax, vram_cap)
+    out = []
+    for p in range(1, pmax + 1):
+        s = max(1, math.floor(budget - p * rate))
+        tp, sp = 60 * p / c["toby_wall"], 60 * s / c["sf_wall"]
+        out.append({"p": p, "s": s, "model_toby_pm": round(tp, 1), "model_sf_pm": round(sp, 1)})
+    out.sort(key=lambda x: (-min(x["model_toby_pm"], x["model_sf_pm"]), -max(x["model_toby_pm"], x["model_sf_pm"])))
+    return out
+
+
+def plan(cfg, costs=None, cores=None, gpu_list=None, cuda=None, chosen=None) -> dict:
     """Toby's device and the number of processes of each kind (see the module's docstring). costs: as COSTS[device]
-    (the start-up calibration's numbers, else COSTS). Settings: cores, toby.device (auto / cpu / gpu),
-    toby.processes, toby.threads, stockfish.instances; a value set there is kept.
-    Rule: one core is kept for the server (RESERVE_CORES); the rest is split in the ratio of the two stages' costs
-    per position (cores-seconds of our Stockfish's job : Toby's); Toby gets its share / cores one Toby process keeps
-    busy (toby / toby_wall) processes, at most what the video memory holds ((free - VRAM_SPARE_MB) / vram); every
-    core left goes to Stockfish (one thread per instance)."""
+    (the calibration's, else COSTS); chosen: the split the calibration measured best ({p, s, ...}), else the
+    model's best. Settings: cores (vCPUs), toby.device (auto / cpu / gpu), toby.processes, toby.threads,
+    stockfish.instances, stockfish.facts; a value set there is kept."""
     tcfg, scfg = cfg["toby"], cfg["stockfish"]
-    cores = cores or cfg.get("cores") or physical_cores()
+    cores = cores or cfg.get("cores") or vcpus()
     dev, gpu, note = device(cfg, gpu_list, cuda)
-    c = dict(COSTS[dev], **(costs or {}))
+    facts = facts_mode(cfg, dev)
+    c = dict(COSTS[dev])
+    if facts == "lazy":
+        c.update(sf=c["sf"] * SF_MAIN_SHARE, sf_wall=c["sf_wall"] * SF_MAIN_SHARE)
+    c.update(costs or {})
     budget = max(2, cores - RESERVE_CORES)
-    per_proc = max(0.5, c["toby"] / c["toby_wall"])  # cores one Toby process keeps busy
-    toby_share = budget * c["toby"] / (c["toby"] + c["sf"])
-    n = max(1, round(toby_share / per_proc))
     vram_cap = None
     if dev == "gpu":
         vram_cap = max(1, int((gpu["total_mb"] - gpu["used_mb"] - VRAM_SPARE_MB) // max(1, c["vram"])))
-        n = min(n, vram_cap)
-    n = tcfg.get("processes") or n
-    s = scfg.get("instances") or max(1, math.floor(budget - n * per_proc))
+    cands = candidates(c, budget, vram_cap)
+    best = chosen or cands[0]
+    n = tcfg.get("processes") or best["p"]
+    s = scfg.get("instances") or best["s"]
     threads = tcfg.get("threads") or (2 if dev == "gpu" else 3)
-    d = {"cores": cores, "device": dev, "toby_processes": n, "toby_threads": threads, "stockfish_instances": s,
+    pc = physical_cores()
+    d = {"cores": cores, "device": dev, "facts": facts, "toby_processes": n, "toby_threads": threads,
+         "stockfish_instances": s, "smt_hint": round(vcpus() / pc, 1) if pc else None,
          "gpu": None if gpu is None else {"name": gpu["name"], "total_mb": gpu["total_mb"], "vram_cap": vram_cap},
-         "costs": {k: round(v, 2) for k, v in c.items()}, "calibrated": bool(costs)}
+         "costs": {k: round(v, 2) for k, v in c.items()}, "calibrated": bool(costs),
+         "split": best, "candidates": cands[:SPLIT_P]}
     if note:
         d["note"] = note
     return d
-
 
 def timers(cfg, derived=None) -> dict:
     """The wait timers from the time budget (config "timing", see its comment): marks_s, deep_wait_s, backlog_s.
@@ -173,6 +215,8 @@ def timers(cfg, derived=None) -> dict:
     d = derived or cfg.get("_derived") or {}
     c = d.get("costs") or {}
     load = LOAD.get(d.get("device"), 1.0) if d.get("calibrated") and d.get("toby_processes", 1) > 1 else 1.0
+    if c.get("loaded"):  # measured with the chosen split running (calibration): no scaling
+        load = 1.0
     first = c.get("first_p90", tm["first_p90_s"]) * load
     deepen = c.get("deep_p90", tm["deep_p90_s"]) * load
     marks = tm["total_s"] - tm["ai_p90_s"] - tm["margin_s"]
@@ -208,69 +252,173 @@ def _vram_used():
     return g[0]["used_mb"] if g else None
 
 
-async def calibrate(cfg, log_fn=None) -> dict:
-    """Measure this machine at start: one Stockfish and one Toby (on the planned device) on the CALIBRATION
-    positions (the first is a warm-up). Returns costs as in COSTS (p90 = the slowest measured position), or None if
-    it failed. About a minute."""
+async def _sf_job(sf, moves, cfg, eager):
+    """Our Stockfish's job for one position: the search; in eager facts mode also two checks and the threat."""
+    from .coachfacts import threat_search
+    r = await sf.analyse(moves)
+    if eager:
+        for alt in [l["uci"] for l in r["lines"][1:3]]:
+            await sf.analyse(moves, root=[alt], nodes=cfg["stockfish"]["check_nodes"])
+        b = __import__("chess").Board()
+        for u in moves:
+            b.push_uci(u)
+        await threat_search(sf, b.fen(), cfg["stockfish"]["threat_nodes"])
+
+
+def _p90(xs):
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(0.9 * len(xs)))] if xs else None
+
+
+async def calibrate(cfg, log_fn=None):
+    """Measure this machine at start (see the module's docstring). Returns (costs as in COSTS, the chosen split
+    with its measured positions/min), or (None, None) if it failed. One to two minutes."""
     import statistics
     from .engines import Stockfish, Toby
     say = log_fn or log.info
     d0 = plan(cfg)
-    cfg = dict(cfg, _derived=dict(d0, toby_threads=d0["toby_threads"]))
-    sf, toby = Stockfish(cfg, 900), Toby(cfg, 900)
+    eager = d0["facts"] == "eager"
+    run_cfg = dict(cfg, _derived=dict(d0))
+    sfs, tobys = [], []
     v0 = _vram_used() if d0["device"] == "gpu" else None
     try:
+        # 1. one of each, alone
+        sf, toby = Stockfish(run_cfg, 900), Toby(run_cfg, 900)
+        sfs.append(sf)
+        tobys.append(toby)
         await sf.start()
         await toby.start()
         vram = None
         if v0 is not None:
             v1 = _vram_used()
             vram = None if v1 is None else max(300, v1 - v0)
-        sfc, tc, tw, first, deep = [], [], [], [], []
+        sfc, sfw, tc, tw = [], [], [], []
         for i, line in enumerate(CALIBRATION):
             moves = line.split()
-            c0 = _cpu_s(sf.pid) if sf.pid else 0.0
-            r = await sf.analyse(moves)
-            alt = next((l["uci"] for l in r["lines"][1:]), None)
-            if alt:
-                await sf.analyse(moves, root=[alt], nodes=cfg["stockfish"]["check_nodes"])
+            c0, t0 = _cpu_s(sf.pid) if sf.pid else 0.0, time.time()
+            await _sf_job(sf, moves, cfg, eager)
+            w = time.time() - t0
             c1 = _cpu_s(sf.pid) if sf.pid else 0.0
             tc0, t0 = _cpu_s(toby.pid), time.time()
-            raw = await toby.analyse("calibration", moves, 2000, 2000, 5400, 30, 4000, 4000, deep_wait=15)
+            await toby.analyse("calibration", moves, 2000, 2000, 5400, 30, 4000, 4000, deep_wait=15)
             wall = time.time() - t0
             tc1 = _cpu_s(toby.pid)
             if i == 0:
                 continue  # warm-up
             sfc.append(c1 - c0)
+            sfw.append(w)
             tc.append(tc1 - tc0)
             tw.append(wall)
-            first.append(raw["ms_first"] / 1000)
-            deep.append((raw["ms"] - raw["ms_first"]) / 1000)
-        costs = {"sf": statistics.mean(sfc) + 0.2,  # + the threat search (300k nodes)
-                 "toby": statistics.mean(tc), "toby_wall": statistics.mean(tw),
-                 "first_p90": max(first), "deep_p90": max(deep)}
+        costs = {"sf": statistics.mean(sfc), "sf_wall": statistics.mean(sfw), "toby": statistics.mean(tc),
+                 "toby_wall": statistics.mean(tw)}
         if vram:
             costs["vram"] = vram
-        say("calibration (%s): %s" % (d0["device"], {k: round(v, 2) for k, v in costs.items()}))
-        return costs
+        say("calibration (%s, facts %s), one process each: %s" % (d0["device"], d0["facts"],
+                                                                   {k: round(v, 2) for k, v in costs.items()}))
+        # 2.-3. the best candidate splits, side by side
+        d1 = plan(cfg, costs)
+        cands = []
+        for c0 in d1["candidates"][:SPLIT_P]:
+            for f in SPLIT_S:
+                s_ = max(1, round(c0["s"] * f))
+                if all((x["p"], x["s"]) != (c0["p"], s_) for x in cands):
+                    cands.append(dict(c0, s=s_, model_sf_pm=round(c0["model_sf_pm"] * s_ / c0["s"], 1)))
+        if cfg["toby"].get("processes") and cfg["stockfish"].get("instances"):
+            cands = [{"p": cfg["toby"]["processes"], "s": cfg["stockfish"]["instances"]}]
+        pmax, smax = max(x["p"] for x in cands), max(x["s"] for x in cands)
+        while len(tobys) < pmax:
+            tobys.append(Toby(run_cfg, 900 + len(tobys)))
+        while len(sfs) < smax:
+            sfs.append(Stockfish(run_cfg, 900 + len(sfs)))
+        await asyncio.gather(*(t.start() for t in tobys[1:]), *(x.start() for x in sfs[1:]))
+        best, best_times = None, None
+        # every position along the calibration lines, each used once (Toby and Stockfish remember positions they saw)
+        positions = _positions()
+        for cand in cands:
+            done, times = await _split_test(cfg, eager, tobys[:cand["p"]], sfs[:cand["s"]], positions)
+            cand.update(toby_pm=round(done["toby"] * 60 / SPLIT_TEST_S, 1), sf_pm=round(done["sf"] * 60 / SPLIT_TEST_S, 1))
+            say("split test: %d Toby + %d Stockfish -> %.1f / %.1f positions a minute (model %s / %s)" % (
+                cand["p"], cand["s"], cand["toby_pm"], cand["sf_pm"], cand.get("model_toby_pm"), cand.get("model_sf_pm")))
+            key = (min(cand["toby_pm"], cand["sf_pm"]), max(cand["toby_pm"], cand["sf_pm"]))
+            if best is None or key > (min(best["toby_pm"], best["sf_pm"]), max(best["toby_pm"], best["sf_pm"])):
+                best, best_times = cand, times
+        if best_times["first"]:
+            costs.update(first_p90=_p90(best_times["first"]), deep_p90=_p90(best_times["deep"]) or 0.0, loaded=1)
+        return costs, best
     except Exception as e:  # noqa: BLE001
         log.warning("calibration failed (%s): sizing from the stored measurements", e)
-        return None
+        return None, None
     finally:
-        await toby.kill()
-        await sf.close()
+        await asyncio.gather(*(t.kill() for t in tobys), *(x.close() for x in sfs), return_exceptions=True)
+
+
+async def _split_test(cfg, eager, tobys, sfs, positions):
+    """Run every engine of the split on the calibration positions for SPLIT_TEST_S seconds (after a short warm-up);
+    returns ({toby, sf: jobs finished in the window}, {first, deep: Toby's times in the window})."""
+    done = {"toby": 0, "sf": 0}
+    times = {"first": [], "deep": []}
+    t_start = time.time() + 3.0
+    t_end = t_start + SPLIT_TEST_S
+    n = [0]
+
+    def nxt():
+        n[0] += 1
+        return n[0], positions[(n[0] + nxt.base) % len(positions)]
+    nxt.base = _split_test.used
+    _split_test.used += 120  # the next split test starts further down the list
+
+    async def toby_loop(t):
+        while time.time() < t_end:
+            k, moves = nxt()
+            raw = await t.analyse(f"split{k}", moves, 2000, 2000, 5400, 30, 4000, 4000, deep_wait=15)
+            now = time.time()
+            if t_start <= now <= t_end:
+                done["toby"] += 1
+                times["first"].append(raw["ms_first"] / 1000)
+                if raw.get("deep"):
+                    times["deep"].append((raw["ms"] - raw["ms_first"]) / 1000)
+
+    async def sf_loop(sf):
+        while time.time() < t_end:
+            _, moves = nxt()
+            await _sf_job(sf, moves, cfg, eager)
+            if t_start <= time.time() <= t_end:
+                done["sf"] += 1
+    await asyncio.gather(*(toby_loop(t) for t in tobys), *(sf_loop(x) for x in sfs))
+    return done, times
+
+
+_split_test.used = 0
+
+
+def _positions():
+    """About 350 different positions: every position along the calibration lines from move 4, and each of them
+    with one of its first five legal moves played (Toby and Stockfish must not see a position twice)."""
+    import chess
+    out = []
+    for line in CALIBRATION[1:]:
+        mv = line.split()
+        for n in range(8, len(mv) + 1):
+            b = chess.Board()
+            for u in mv[:n]:
+                b.push_uci(u)
+            out.append(mv[:n])
+            out += [mv[:n] + [m] for m in sorted(x.uci() for x in b.legal_moves)[:4]]
+    return out
 
 
 async def size(cfg):
     """Size the workers and the timers for this machine (cfg["_derived"]): measured at start when
     toby.calibrate is on, else from COSTS. Logs the outcome."""
-    costs = await calibrate(cfg) if cfg["toby"].get("calibrate") else None
-    d = plan(cfg, costs)
+    costs, chosen = await calibrate(cfg) if cfg["toby"].get("calibrate") else (None, None)
+    d = plan(cfg, costs, chosen=chosen)
     d.update(timers(cfg, d))
     cfg["_derived"] = d
-    log.info("workers: %d cores, Toby on %s%s: %d Toby process(es) x %d threads, %d Stockfish; timers: deepened "
-             "answer awaited %.1f s, backlog relief after %.1f s, marks due %.1f s after a move%s",
-             d["cores"], d["device"], f" ({d['gpu']['name']})" if d.get("gpu") else "", d["toby_processes"],
-             d["toby_threads"], d["stockfish_instances"], d["deep_wait_s"], d["backlog_s"], d["marks_s"],
+    log.info("workers: %d vCPUs (threads per core %s), Toby on %s%s, facts %s: %d Toby process(es) x %d threads, "
+             "%d Stockfish (%s); timers: deepened answer awaited %.1f s, backlog relief after %.1f s, marks due "
+             "%.1f s after a move%s",
+             d["cores"], d.get("smt_hint"), d["device"], f" ({d['gpu']['name']})" if d.get("gpu") else "",
+             d["facts"], d["toby_processes"], d["toby_threads"], d["stockfish_instances"],
+             "measured" if chosen else "model", d["deep_wait_s"], d["backlog_s"], d["marks_s"],
              f"; {d['note']}" if d.get("note") else "")
     return d

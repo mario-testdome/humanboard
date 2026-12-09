@@ -15,6 +15,7 @@ start-up / after a reconnect, and demoted jobs). A stage that is running is neve
 """
 import asyncio
 import collections
+import heapq
 import itertools
 import json
 import logging
@@ -49,6 +50,10 @@ class JobQueue:
         self.cond = asyncio.Condition()
         self.own = 0  # viewers' own-line jobs queued
         self.max_live = 0  # most game positions queued at once at levels view and shown (status)
+        # single searches of positions already started (Pipeline facts: checks, threat, refutation): served before
+        # any new position of the same or a worse level, the oldest position (move time) first, so one position's
+        # facts are finished by the whole pool before the next position's search starts
+        self.tasks = []  # heap of (rank, move time, seq, job); rank -1 = asked for by a viewer, else LEVELS index
 
     @staticmethod
     def ident(job):
@@ -60,6 +65,17 @@ class JobQueue:
         now = time.time()
         ts = [v[2].get("t", now) for v in self.pending.values() if v[0] in ("view", "shown")]
         return now - min(ts) if ts else 0.0
+
+    async def put_task(self, job, rank):
+        async with self.cond:
+            heapq.heappush(self.tasks, (rank, job["t"], next(self.seq), job))
+            self.cond.notify()
+
+    def _head_rank(self):
+        for i, lv in enumerate(self.LEVELS):
+            if self.q[lv]:
+                return i
+        return len(self.LEVELS)
 
     async def put_viewer(self, job):
         """A request of one viewer (own line, graph, coach data): served with the "view" level, first come first
@@ -101,6 +117,8 @@ class JobQueue:
     async def get(self):
         async with self.cond:
             while True:
+                if self.tasks and self.tasks[0][0] <= self._head_rank():
+                    return heapq.heappop(self.tasks)[3], "task"
                 for lv in self.LEVELS:
                     d = self.q[lv]
                     while d:
@@ -118,7 +136,7 @@ class JobQueue:
 
     def sizes(self):
         n = collections.Counter(v[0] for v in self.pending.values())
-        return {lv: n[lv] + (self.own if lv == "view" else 0) for lv in self.LEVELS}
+        return dict({lv: n[lv] + (self.own if lv == "view" else 0) for lv in self.LEVELS}, tasks=len(self.tasks))
 
 class Pipeline:
     def __init__(self, cfg, tournament, publish):
@@ -141,9 +159,15 @@ class Pipeline:
         self.started = time.time()
         self.reclock_timers = {}  # game key -> timer for its recalculation on the clock
         self._bg = set()  # tasks started from timers (kept referenced)
-        self.check_queued = {}       # (key, ply, fen) -> moves queued for our Stockfish's checks
-        self.final_checked = set()   # (key, ply, fen) whose final check job is done
+        # facts (see _schedule): per position (key, ply, fen)
+        self.pos_info = {}           # -> {t: move time, live}
+        self.first_res = {}          # -> Toby's first answer (graded summary), until its final one
+        self.task_busy = collections.defaultdict(set)   # -> task ids queued or running
+        self.task_tried = collections.defaultdict(set)  # -> task ids that failed (not tried again)
+        self.facts_want = {}         # -> when a viewer asked for its facts (AI text, arrow explanation)
+        self.facts_ev = {}           # -> asyncio.Event set when its facts are complete
         self.completed = set()       # (key, ply, fen) whose analysis is complete (_maybe_done)
+        self.facts_full = set()      # (key, ply, fen) whose facts are complete
         self.on_done = None          # called with (game, ply) when a position's analysis is complete
         self.relief_until = 0.0      # backlog relief (Toby's first answer only) was last on until then
 
@@ -360,14 +384,16 @@ class Pipeline:
 
     # ---- workers ----------------------------------------------------------------------------
     async def sf_worker(self, idx):
-        """Our Stockfish: a position's search (published as the engine stage), its threat search for the AI coach,
-        and the check jobs (the moves Toby shows, see _queue_checks)."""
+        """Our Stockfish: a position's search (published as the engine stage) and the facts tasks (_schedule)."""
         sf = Stockfish(self.cfg, idx)
         self.engines.append(sf)
         while True:
             job, live = await self.sf_q.get()
             if live == "viewer":
                 await self._viewer_sf(sf, job)
+                continue
+            if live == "task":  # a fact of a position already searched (run even if the game has moved on)
+                await self._run_task(sf, job)
                 continue
             g, verdict = self._check(job, live, self.sf_q, "sf")
             if verdict == "drop":
@@ -376,9 +402,6 @@ class Pipeline:
                 self.stats["sf_demoted"] += 1
                 if self.cfg["backfill"]:
                     await self.sf_q.put(job, False, self._level(job, False))
-                continue
-            if job.get("kind", "pos") != "pos":
-                await self._run_checks(sf, g, job, live)
                 continue
             ply = job["ply"]
             a = self._slot(g, ply, job["fen"])
@@ -400,9 +423,8 @@ class Pipeline:
                 t = a.get("toby")
                 if t and t.get("final", True):
                     update_cp_loss(t, res, a.get("checks"), ply % 2 == 0)
-            if live and self.llm is not None:
-                await self._threat(sf, g, ply, job, a)
-            self._maybe_done(g, ply, job, live)
+            self.pos_info.setdefault((g.key, ply, job["fen"]), {"t": job["t"], "live": live})
+            await self._schedule(g, ply, job["fen"])
 
     def _deep_wait(self, live):
         """Seconds Toby waits for its deepened answer: timing.deep_wait_s, or 0 (the first answer) while live
@@ -462,7 +484,9 @@ class Pipeline:
                     view = dict(first_view(r1), ratings=ratings)
                     a1["toby"] = view
                     await self.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": "toby", "data": view})
-                await self._queue_checks(g, ply, job, live, r1)
+                self.first_res[(g.key, ply, fen)] = r1
+                self.pos_info.setdefault((g.key, ply, fen), {"t": job["t"], "live": live})
+                await self._schedule(g, ply, fen)
             try:
                 raw, (wt, bt) = await self._toby_raw(toby, g, g.moves[:ply], fen, white, black, wt, bt, "toby",
                                                      fresh=bool(job.get("redo")), deep_wait=self._deep_wait(live),
@@ -500,70 +524,212 @@ class Pipeline:
             if prev:
                 await self.publish("analysis", {"key": g.key, "ply": ply - 1, "fen": g.fen_at(ply - 1),
                                                 "stage": "toby", "data": prev})
-            await self._queue_checks(g, ply, job, live, res, final=True)
+            self.first_res.pop((g.key, ply, fen), None)
+            self.pos_info.setdefault((g.key, ply, fen), {"t": job["t"], "live": live})
+            await self._schedule(g, ply, fen)
 
-    # ---- our Stockfish's checks of the moves Toby shows ------------------------------------------------------------
-    async def _queue_checks(self, g, ply, job, live, res, final=False):
-        """Queue a check job for the moves of res our Stockfish has not searched yet (features.check_set): from
-        Toby's first answer as soon as it is there (in parallel with Toby's deepening), and from the final answer
-        the moves it adds. The final answer always queues one (possibly empty): it ends the position's analysis
-        (refutation for the AI coach, on_done)."""
-        fen = job["fen"]
-        a = self._slot(g, ply, fen)
+    # ---- facts: our Stockfish's checks of the moves shown, the threat, the refutation ---------------------------------
+    # The AI coach only puts facts into words, so it never starts without them (facts()). Each is one search, queued
+    # as a task (JobQueue.put_task) once the position's own search is done (a move among its lines needs no check):
+    # tasks are served before new positions, the oldest position first, by every Stockfish worker at once. In eager
+    # mode (stockfish.facts, hardware.facts_mode) the checks run for every position and the threat and refutation for
+    # live ones; in lazy mode all of them wait until a viewer asks for the position's AI text or explanation.
+    def _extras(self, k):
+        """(checks wanted, threat and refutation wanted) for position k."""
+        if k in self.facts_want:
+            return True, self.llm is not None
+        if self.cfg["_derived"].get("facts", "eager") == "lazy":
+            return False, False
+        return True, bool((self.pos_info.get(k) or {}).get("live")) and self.llm is not None
+
+    def _refute_cand(self, a):
+        """The likely human move (>= 10 %) that is dubious or a mistake and not the engine's choice: the AI coach
+        says why it fails (the position after it is searched)."""
+        t, best = a.get("toby") or {}, (a.get("sf") or {}).get("best")
+        return next((m for m in (t.get("moves") or [])[:3] if m["p"] >= 0.10 and m.get("cls") in ("dubious", "mistake")
+                     and m["uci"] != best), None)
+
+    def _missing(self, k, a, checks_on, ai_on):
+        """Task ids of the facts position k still lacks (its own search must be there)."""
+        if not a.get("sf"):
+            return []
+        t = a.get("toby") or {}
+        final = bool(t) and t.get("final", True)
+        res = t if final else self.first_res.get(k)
+        out = []
+        if checks_on and res:
+            lines = {l["uci"] for l in a["sf"].get("lines") or []}
+            have = a.get("checks") or {}
+            out += [("check", u) for u in check_set(res, self.cfg["features"]) if u not in have and u not in lines]
+        if ai_on:
+            if "threat" not in a:
+                out.append(("threat",))
+            cand = self._refute_cand(a) if final else None
+            if cand and (t.get("refute") or {}).get("uci") != cand["uci"]:
+                out.append(("refute", cand["uci"]))
+        tried = self.task_tried.get(k, ())
+        return [x for x in out if x not in tried]
+
+    async def _schedule(self, g, ply, fen):
+        """Queue the tasks position (g, ply, fen) needs now, then see whether it is complete."""
         k = (g.key, ply, fen)
-        queued = self.check_queued.setdefault(k, set())
-        todo = [u for u in check_set(res, self.cfg["features"]) if u not in a.get("checks", {}) and u not in queued]
-        if not todo and not final:
+        a = g.analysis.get(ply)
+        if not a or a.get("fen") != fen:
             return
-        queued.update(todo)
-        cj = {"key": g.key, "ply": ply, "fen": fen, "t": job["t"], "kind": "final" if final else "check",
-              "moves": todo}
-        await self.sf_q.put(cj, live, self._level(job, live))
-
-    async def _run_checks(self, sf, g, job, live):
-        ply, fen, wtm = job["ply"], job["fen"], job["ply"] % 2 == 0
-        a = self._slot(g, ply, fen)
-        checks = a.setdefault("checks", {})
-        lines = {l["uci"] for l in (a.get("sf") or {}).get("lines") or []}
-        todo = [u for u in job["moves"] if u not in checks and u not in lines]
-        self.stats["check_moves_in_lines"] += sum(1 for u in job["moves"] if u in lines)
+        info = self.pos_info.setdefault(k, {"t": time.time(), "live": False})
+        checks_on, ai_on = self._extras(k)
+        busy = self.task_busy[k]
+        todo = [x for x in self._missing(k, a, checks_on, ai_on) if x not in busy]
         if todo:
-            got = await self._sf_check([sf], g.moves[:ply], todo)
-            if g.fen_at(ply) != fen:
-                return
-            checks.update(got)
-            t = a.get("toby")
+            job = {"key": g.key, "ply": ply, "fen": fen, "t": info["t"]}
+            rank = -1 if k in self.facts_want else JobQueue.LEVELS.index(self._level(job, info["live"]))
+            for x in todo:
+                busy.add(x)
+                await self.sf_q.put_task(dict(job, task=x), rank)
+        self._maybe_done(g, ply, fen)
+
+    async def _run_task(self, sf, job):
+        k, x = (job["key"], job["ply"], job["fen"]), job["task"]
+        try:
+            await self._task(sf, job)
+        finally:
+            self.task_busy[k].discard(x)
+        g = self.t.games.get(job["key"])
+        if g is not None:
+            await self._schedule(g, job["ply"], job["fen"])
+
+    async def _task(self, sf, job):
+        g = self.t.games.get(job["key"])
+        k, x = (job["key"], job["ply"], job["fen"]), job["task"]
+        if g is None or g.fen_at(job["ply"]) != job["fen"]:
+            self.stats["task_dropped"] += 1
+            return
+        ply, fen = job["ply"], job["fen"]
+        a = self._slot(g, ply, fen)
+        t0 = time.time()
+        try:
+            if x[0] == "check":
+                r = await sf.analyse(g.moves[:ply], root=[x[1]], nodes=self.cfg["stockfish"]["check_nodes"])
+            elif x[0] == "threat":
+                th = await threat_search(sf, fen, self.cfg["stockfish"]["threat_nodes"])
+            else:
+                b = chess.Board(fen)
+                b.push_uci(x[1])  # the same search as the next position's if this move is played (then reused)
+                r = await self._sf_full(sf, g.moves[:ply] + [x[1]], b.fen(), "refute")
+        except Exception:
+            self.stats[f"{x[0]}_errors"] += 1
+            self.task_tried[k].add(x)
+            return
+        finally:
+            self.busy[x[0]] += time.time() - t0
+        if g.fen_at(ply) != fen:
+            return
+        a = self._slot(g, ply, fen)
+        self.stats[f"{x[0]}_done"] += 1
+        t = a.get("toby")
+        if x[0] == "check":
+            checks = a.setdefault("checks", {})
+            for l in r["lines"]:
+                checks[l["uci"]] = {f: l[f] for f in ("san", "cp", "mate", "wp", "pv", "pvUci")}
             if t and t.get("final", True):
                 t["sfCheck"] = checks
-                update_cp_loss(t, a.get("sf"), checks, wtm)
+                update_cp_loss(t, a.get("sf"), checks, ply % 2 == 0)
                 await self.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": "toby", "data": t})
-        if job["kind"] == "final":
-            if live and self.llm is not None and a.get("toby"):
-                await self._refute(sf, g, ply, job, a)
-            self.final_checked.add((g.key, ply, fen))
-            self.lat["checks_per_position"].append((time.time(), len(checks)))  # a count, not seconds
-            if live:
-                self.lat["checks"].append((time.time(), time.time() - job["t"]))
-            self._maybe_done(g, ply, job, live)
+        elif x[0] == "threat":
+            a["threat"] = th
+        elif t:
+            b = chess.Board(fen)
+            b.push_uci(x[1])
+            m = next((m for m in t.get("moves") or [] if m["uci"] == x[1]), {"san": x[1]})
+            t["refute"] = {"uci": x[1], "san": m["san"], "fen": b.fen(), "sf": r}
 
-    def _maybe_done(self, g, ply, job, live):
-        """A position's analysis is complete once our Stockfish's search and the final checks are done: then the AI
-        coach text (llm.auto) and on_done (the demo pack builder waits for it)."""
-        k = (g.key, ply, job["fen"])
+    def _maybe_done(self, g, ply, fen):
+        """A position is complete once our Stockfish's search, Toby's final answer and the facts wanted (_extras)
+        are there: then on_done (the demo pack builder waits for it) and the AI coach text if llm.auto; its facts
+        are complete (facts()) when the threat and refutation were wanted too."""
+        k = (g.key, ply, fen)
         a = g.analysis.get(ply) or {}
-        if k not in self.final_checked or not a.get("sf") or a.get("fen") != job["fen"] or k in self.completed:
+        t = a.get("toby")
+        if a.get("fen") != fen or not a.get("sf") or not t or not t.get("final", True) or self.task_busy.get(k):
+            return
+        checks_on, ai_on = self._extras(k)
+        if self._missing(k, a, checks_on, ai_on):
+            return
+        info = self.pos_info.get(k) or {}
+        now = time.time()
+        if checks_on and (ai_on or self.llm is None) and k not in self.facts_full:
+            self.facts_full.add(k)
+            self.lat["checks_per_position"].append((now, len(a.get("checks") or {})))  # a count, not seconds
+            if k in self.facts_want:
+                self.lat["tap_facts"].append((now, now - self.facts_want.pop(k)))
+            elif info.get("live"):
+                self.lat["facts"].append((now, now - info["t"]))
+            ev = self.facts_ev.pop(k, None)
+            if ev:
+                ev.set()
+            self.task_tried.pop(k, None)
+            self.task_busy.pop(k, None)
+        if k in self.completed:
             return
         self.completed.add(k)
-        self.check_queued.pop(k, None)
-        if live:
-            self.lat["done"].append((time.time(), time.time() - job["t"]))
+        if info.get("live"):
+            self.lat["done"].append((now, now - info["t"]))
         if self.llm is not None and self.cfg["llm"].get("auto"):
-            task = asyncio.get_running_loop().create_task(self.llm.enqueue(job, live))
+            task = asyncio.get_running_loop().create_task(
+                self.llm.enqueue({"key": g.key, "ply": ply, "fen": fen, "t": info.get("t", now)}, info.get("live")))
             self._bg.add(task)
             task.add_done_callback(self._bg.discard)
         if self.on_done is not None:
             self.on_done(g, ply)
 
+    def facts_ready(self, g, ply, fen):
+        """The position has its search, Toby's final answer and every fact the AI coach uses."""
+        k = (g.key, ply, fen)
+        if k in self.facts_full:
+            return True
+        a = g.analysis.get(ply) or {}
+        t = a.get("toby")
+        return bool(a.get("fen") == fen and a.get("sf") and t and t.get("final", True)
+                    and not self.task_busy.get(k) and not self._missing(k, a, True, self.llm is not None))
+
+    async def facts(self, g, ply, fen, timeout=20.0):
+        """Wait until position (g, ply, fen) has all its facts (facts_ready), asking for whatever is missing at the
+        top of the queues (a viewer wants its AI text or an arrow's explanation). False on timeout."""
+        if self.facts_ready(g, ply, fen):
+            return True
+        k = (g.key, ply, fen)
+        self.facts_want.setdefault(k, time.time())
+        self.stats["facts_asked"] += 1
+        ev = self.facts_ev.setdefault(k, asyncio.Event())
+        self.facts_full.discard(k)
+        a = g.analysis.get(ply) or {}
+        job = {"key": g.key, "ply": ply, "fen": fen, "t": time.time()}
+        if not (a.get("fen") == fen and a.get("sf")):
+            await self.sf_q.place([dict(job)], "view")
+        if not (a.get("fen") == fen and (a.get("toby") or {}).get("final", False)):
+            await self.toby_q.place([dict(job)], "view")
+        await self._schedule(g, ply, fen)
+        try:
+            end = time.time() + timeout
+            while True:  # the event, or the facts arriving another way (a demo pack's delayed results)
+                try:
+                    await asyncio.wait_for(ev.wait(), 0.5)
+                    return True
+                except asyncio.TimeoutError:
+                    if self.facts_ready(g, ply, fen):
+                        return True
+                    if g.fen_at(ply) != fen:  # the moves were corrected (or a demo game started again)
+                        return False
+                    if time.time() > end:
+                        raise
+        except asyncio.TimeoutError:
+            self.stats["facts_timeout"] += 1
+            a =g.analysis.get(ply) or {}
+            log.warning("facts of %s ply %d not complete after %.0f s: fen ok %s, sf %s, toby %s, busy %s, missing %s",
+                        g.key, ply, timeout, a.get("fen") == fen, bool(a.get("sf")),
+                        (a.get("toby") or {}).get("final"), sorted(self.task_busy.get(k, ())),
+                        self._missing(k, a, *self._extras(k)) if a.get("fen") == fen else None)
+            return self.facts_ready(g, ply, fen)
     def grade_played(self, g, ply):
         """Grade the move played from ply (Toby's final answer there), like its arrow: from the same values. A move
         Toby did not list gets Toby's chances in the position after it (once that position has Toby's answer).
@@ -591,65 +757,6 @@ class Pipeline:
             t["played"] = m
         grade(t, wtm, fcfg, ply)
         return t if json.dumps([t["moves"], t.get("played")], sort_keys=True) != before else None
-
-    async def _sf_check(self, sfs, moves, todo):
-        """Our Stockfish on each move in todo, one search per move with stockfish.check_nodes (as deep as one line of
-        the position's own search). Returns {uci: line} (kept with the position, also shown as the move's engine
-        line)."""
-        out = {}
-
-        async def run(sf, ucis):  # one engine's share, one move after another
-            for uci in ucis:
-                t0 = time.time()
-                try:
-                    r = await sf.analyse(moves, root=[uci], nodes=self.cfg["stockfish"]["check_nodes"])
-                except Exception:
-                    self.stats["check_errors"] += 1
-                    continue
-                finally:
-                    self.busy["check"] += time.time() - t0
-                for l in r["lines"]:
-                    out[l["uci"]] = {k: l[k] for k in ("san", "cp", "mate", "wp", "pv", "pvUci")}
-                self.stats["check_done"] += 1
-        await asyncio.gather(*(run(sf, todo[k::len(sfs)]) for k, sf in enumerate(sfs)))
-        return out
-    async def _refute(self, sf, g, ply, job, a):
-        """The AI coach's extra searches of a position: the opponent's threat (see _threat), then, if a likely human
-        move (>= 10 %) is dubious or a mistake and not the engine's choice, the position after it, so the AI
-        description can say *why* the natural move fails."""
-        await self._threat(sf, g, ply, job, a)
-        t, best = a["toby"], (a.get("sf") or {}).get("best")
-        cand = next((m for m in t["moves"][:3] if m["p"] >= 0.10 and m["cls"] in ("dubious", "mistake")
-                     and m["uci"] != best), None)
-        if cand is None:
-            return
-        b = chess.Board(job["fen"])
-        b.push_uci(cand["uci"])
-        try:  # the same search as the next position's if this move is played (then reused)
-            res = await self._sf_full(sf, g.moves[:ply] + [cand["uci"]], b.fen(), "refute")
-        except Exception:
-            self.stats["refute_errors"] += 1
-            return
-        if g.fen_at(ply) != job["fen"]:
-            return
-        t["refute"] = {"uci": cand["uci"], "san": cand["san"], "fen": b.fen(), "sf": res}
-        self.stats["refute_done"] += 1
-
-    async def _threat(self, sf, g, ply, job, a):
-        """What the opponent would play if the side to move passed (Lichess "show threat"): one Stockfish search
-        of the null-move position (stockfish.threat_nodes), kept as a["threat"] for the AI coach's facts (None
-        where a pass means nothing: in check, or few pieces left). Once per position."""
-        if "threat" in a:
-            return
-        t0 = time.time()
-        try:
-            a["threat"] = await threat_search(sf, job["fen"], self.cfg["stockfish"]["threat_nodes"])
-        except Exception:
-            self.stats["threat_errors"] += 1
-            return
-        finally:
-            self.busy["threat"] += time.time() - t0
-        self.stats["threat_done"] += 1
 
     # ---- viewers' own lines (on request, not stored, not published) ------------------------------
     VIEWER_MAX = 12  # queued + running viewer positions; beyond that requests are refused (busy)

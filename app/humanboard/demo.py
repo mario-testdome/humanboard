@@ -254,7 +254,7 @@ async def build_async(cfg, games_path, out_path):
     async def publish(event, data):
         pass
 
-    cfg = dict(cfg, backfill=False, llm=dict(cfg["llm"], auto=False))
+    cfg = dict(cfg, backfill=False, llm=dict(cfg["llm"], auto=False), stockfish=dict(cfg["stockfish"], facts="eager"))
     t = Tournament(cfg)
     from .hardware import size
     await size(cfg)

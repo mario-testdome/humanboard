@@ -99,7 +99,7 @@ def derived(**k):
                  "marks_s": 4.4, "deep_wait_s": 3.8, "backlog_s": 2.0}, **k)
 
 
-def test_checks_of_the_moves_shown_run_on_our_stockfish_and_update_the_position():
+def test_facts_run_after_the_search_as_tasks_and_complete_the_position():
     from humanboard.pipeline import Pipeline
 
     class FakeSF:
@@ -111,9 +111,9 @@ def test_checks_of_the_moves_shown_run_on_our_stockfish_and_update_the_position(
             cp = {"d2d4": 20, "f2f3": -900}[u]
             return {"lines": [{"uci": u, "san": u, "cp": cp, "mate": None, "wp": 0.5, "pv": [u], "pvUci": [u]}]}
 
-    async def go():
+    async def go(facts):
         t = tournament()
-        t.cfg["_derived"] = derived()
+        t.cfg["_derived"] = derived(facts=facts)
         sent = []
 
         async def publish(ev, data):
@@ -122,26 +122,59 @@ def test_checks_of_the_moves_shown_run_on_our_stockfish_and_update_the_position(
         done = []
         p.on_done = lambda g, ply: done.append(ply)
         g, _, _ = t.upsert(0, {"group": "A"}, pgn([]))
+        fen = g.fens[0]
         res = toby_summary(parse_block(BLOCK), white_to_move=True, fcfg=FEATURES, ply=0)
         res["final"] = True
-        job = {"key": g.key, "ply": 0, "fen": g.fens[0], "t": 0.0}
-        await p._queue_checks(g, 0, job, False, res)          # from Toby's first answer
-        a = p._slot(g, 0, g.fens[0])
-        a["sf"] = {"best": "e2e4", "cp": 30, "lines": [{"uci": "e2e4", "cp": 30, "mate": None}]}
+        a = p._slot(g, 0, fen)
         a["toby"] = res
-        cj, live = await p.sf_q.get()
-        assert cj["kind"] == "check" and cj["moves"] == ["e2e4", "d2d4", "f2f3"]
-        await p._run_checks(FakeSF(), g, cj, live)
-        # e4 is in the position's own lines: only d4 and f3 searched alone
-        assert FakeSF.searched == ["d2d4", "f2f3"] and sorted(a["checks"]) == ["d2d4", "f2f3"]
-        assert res["sfCheck"] is a["checks"] and res["moves"][1]["cpLoss"] == 10 and sent == ["toby"]
-        await p._queue_checks(g, 0, job, False, res, final=True)  # nothing new: an empty final job
-        fj, live = await p.sf_q.get()
-        assert fj["kind"] == "final" and fj["moves"] == [] and done == []
-        await p._run_checks(FakeSF(), g, fj, live)
-        assert done == [0] and FakeSF.searched == ["d2d4", "f2f3"]
-    asyncio.run(go())
+        p.first_res[(g.key, 0, fen)] = res
+        await p._schedule(g, 0, fen)              # no search yet: nothing to check against
+        assert p.sf_q.tasks == []
+        a["sf"] = {"best": "e2e4", "cp": 30, "lines": [{"uci": "e2e4", "cp": 30, "mate": None}]}
+        await p._schedule(g, 0, fen)
+        return p, g, fen, a, res, sent, done
 
+    async def run_all(p):
+        sf = FakeSF()
+        while p.sf_q.tasks:
+            job, kind = await p.sf_q.get()
+            assert kind == "task"
+            await p._run_task(sf, job)
+
+    async def eager():
+        p, g, fen, a, res, sent, done = await go("eager")
+        assert sorted(j[3]["task"] for j in p.sf_q.tasks) == [("check", "d2d4"), ("check", "f2f3")]
+        FakeSF.searched = []
+        await run_all(p)
+        assert sorted(FakeSF.searched) == ["d2d4", "f2f3"] and sorted(a["checks"]) == ["d2d4", "f2f3"]
+        assert res["sfCheck"] is a["checks"] and res["moves"][1]["cpLoss"] == 10 and "toby" in sent
+        assert done == [0] and p.facts_ready(g, 0, fen)  # no AI module: the checks are all the facts
+    asyncio.run(eager())
+
+    async def lazy():
+        p, g, fen, a, res, sent, done = await go("lazy")
+        assert p.sf_q.tasks == [] and done == [0] and not p.facts_ready(g, 0, fen)  # complete, facts not asked for
+        waiter = asyncio.ensure_future(p.facts(g, 0, fen, timeout=5))
+        await asyncio.sleep(0)
+        assert all(j[0] == -1 for j in p.sf_q.tasks)  # asked for by a viewer: ahead of everything
+        await run_all(p)
+        ok = await waiter
+        assert ok and sorted(a["checks"]) == ["d2d4", "f2f3"]
+        assert p.status()["latency_live_s_last10min"]["tap_facts"]["n"] == 1
+    asyncio.run(lazy())
+
+
+def test_tasks_are_served_before_new_positions_of_the_same_level():
+    from humanboard.pipeline import JobQueue
+
+    async def go():
+        q = JobQueue()
+        await q.put({"key": "A", "ply": 5, "fen": "x", "t": 2.0}, True)      # a new live position
+        await q.put_task({"key": "B", "ply": 3, "fen": "y", "t": 1.0, "task": ("check", "e2e4")}, 1)
+        await q.put_task({"key": "C", "ply": 9, "fen": "z", "t": 0.5, "task": ("threat",)}, 3)  # backfill
+        out = [(await q.get()) for _ in range(3)]
+        assert [(j["key"], k) for j, k in out] == [("B", "task"), ("A", True), ("C", "task")]
+    asyncio.run(go())
 
 def test_played_move_is_graded_like_its_arrow():
     from humanboard.pipeline import Pipeline
@@ -215,27 +248,33 @@ def test_toby_waits_for_the_deepened_answer_at_most_deep_wait():
     assert not r["deep"] and firsts == [0.575, 0.575]
 
 
-def test_sizing_splits_the_cores_by_cost_and_respects_video_memory():
+def test_sizing_balances_the_throughput_of_both_stages_and_respects_video_memory():
     from humanboard import hardware
     cfg = config_mod._merge(config_mod.DEFAULTS, {})
     cfg["toby"]["path"] = "/x/toby"
     gpu8 = [{"name": "RTX 4060", "total_mb": 8188, "used_mb": 1300}]
-    d = hardware.plan(cfg, cores=16, gpu_list=gpu8, cuda=True)
-    # 15 cores: Toby's share 15 x 2.2 / 5.9 = 5.6 cores at 1.1 per process -> 5, but 8 GB hold only 4
-    assert d["device"] == "gpu" and d["gpu"]["vram_cap"] == 4 and d["toby_processes"] == 4
-    assert d["stockfish_instances"] == 10   # every core left: 15 - 4 x 1.1
-    d = hardware.plan(cfg, cores=16, gpu_list=gpu8, cuda=False)  # Toby Light: CPU only, said so
-    assert d["device"] == "cpu" and "note" in d and d["toby_processes"] == 2 and d["stockfish_instances"] == 2
+    d = hardware.plan(cfg, cores=32, gpu_list=gpu8, cuda=True)
+    # 31 vCPUs; a Toby process keeps 2 busy and does 40 positions/min, a Stockfish instance 14.6: the card holds 6,
+    # and 6 + 19 Stockfish (240 / 278 a minute) is the best balance the model sees
+    assert d["device"] == "gpu" and d["facts"] == "eager" and d["gpu"]["vram_cap"] == 6
+    assert (d["toby_processes"], d["stockfish_instances"]) == (6, 19)
+    c = d["candidates"][0]
+    assert all(min(c["model_toby_pm"], c["model_sf_pm"]) >= min(x["model_toby_pm"], x["model_sf_pm"]) for x in d["candidates"])
+    d = hardware.plan(cfg, cores=32, gpu_list=gpu8, cuda=False)  # Toby Light: CPU only, said so; facts lazy
+    assert d["device"] == "cpu" and "note" in d and d["facts"] == "lazy"
+    assert (d["toby_processes"], d["stockfish_instances"]) == (4, 6)
     d = hardware.plan(cfg, cores=8, gpu_list=[], cuda=False)
     assert d["toby_processes"] == 1 and d["stockfish_instances"] == 1
+    # the calibration's split test decides
+    d = hardware.plan(cfg, cores=32, gpu_list=[], cuda=False, chosen={"p": 3, "s": 10})
+    assert (d["toby_processes"], d["stockfish_instances"]) == (3, 10)
     cfg["toby"]["device"] = "gpu"
     with pytest.raises(ValueError):
         hardware.plan(cfg, cores=8, gpu_list=[], cuda=True)
     cfg["toby"].update(device="auto", processes=3)
-    cfg["stockfish"]["instances"] = 5
+    cfg["stockfish"].update(instances=5, facts="eager")
     d = hardware.plan(cfg, cores=8, gpu_list=[], cuda=False)
-    assert d["toby_processes"] == 3 and d["stockfish_instances"] == 5  # set in the settings: kept
-
+    assert d["toby_processes"] == 3 and d["stockfish_instances"] == 5 and d["facts"] == "eager"  # settings kept
 
 def test_timers_keep_the_ten_second_budget():
     from humanboard import hardware

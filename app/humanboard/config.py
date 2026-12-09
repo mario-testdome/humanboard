@@ -28,7 +28,7 @@ DEFAULTS = {
     "server": {"host": "127.0.0.1", "port": 8080, "trust_proxy": False, "domain": "", "embedded_in": []},
     "lichess": {"base_url": "https://lichess.org", "user_agent": "humanboard/0.2"},
     "time_control": {"base": 5400, "increment": 30},
-    "cores": None,  # physical cores; None = detect (hardware.py splits them between Stockfish and Toby)
+    "cores": None,  # vCPUs; None = detect (hardware.py splits them between Stockfish and Toby)
     # multipv: lines searched (moves almost as good as the best one are shown too); nodes for all lines together
     # (about 1M per line). Searches are limited by nodes (one thread, empty hash), so a position always gets the
     # same result; movetime_ms is only a safety cap for an overloaded machine
@@ -39,10 +39,14 @@ DEFAULTS = {
                   # (features.check_set)
                   "check_nodes": 1000000,
                   # the threat search for the AI coach: the position with the side to move passing (null move)
-                  "threat_nodes": 300000},
+                  "threat_nodes": 300000,
+                  # the facts the AI coach and the arrows' engine lines need besides the search (the checks, the
+                  # threat, the refutation): eager = for every live position, lazy = only when a position's AI text
+                  # or arrow explanation is asked for; auto = eager with a GPU, lazy on a CPU only (hardware.py)
+                  "facts": "auto"},
     # path: "auto" = the package (full / light / auto: Full with an NVIDIA GPU, else Light) where hardware.TOBY_PATHS
     # finds it (Toby Full can use an NVIDIA GPU, Toby Light only the CPU); device: auto / cpu / gpu; processes,
-    # threads: None = from the machine (hardware.plan); calibrate: measure this machine's speeds at start (~1 min)
+    # threads: None = from the machine (hardware.plan); calibrate: measure this machine's speeds at start (1-2 min)
     # to size the workers and the timers
     "toby": {"path": "auto", "package": "auto", "device": "auto", "processes": None, "threads": None, "timeout_s": 30,
              "calibrate": True,

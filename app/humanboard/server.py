@@ -214,6 +214,9 @@ def make_app(cfg, tournament, pipeline, hub):
         fen = board.fen()
         if line:  # viewers' lines: Stockfish only
             return web.json_response({"line": True}, status=409)
+        # the AI only puts facts into words: it waits for all of them (asked for at once in lazy facts mode)
+        if not await pipeline.facts(g, ply, fen):
+            return web.json_response({"notready": True}, status=409)
         a = g.analysis.get(ply)
         if a and a.get("fen") != fen:
             a = None
@@ -283,6 +286,8 @@ def make_app(cfg, tournament, pipeline, hub):
         fen = board.fen()
         if line:  # viewers' lines: Stockfish only
             return web.json_response({"line": True}, status=409)
+        if not demo and not await pipeline.facts(g, ply, fen):  # the AI only puts facts into words: all of them
+            return web.json_response({"notready": True}, status=409)
         a = g.analysis.get(ply)
         if a and a.get("fen") != fen:
             a = None
