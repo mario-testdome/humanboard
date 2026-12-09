@@ -475,6 +475,9 @@ class Pipeline:
             self.stats["toby_deep" if raw.get("deep") else "toby_first_only"] += 1
             if live and not job.get("first_seen"):
                 self.lat["first"].append((time.time(), time.time() - job["t"]))
+            if live and raw.get("deep"):  # the deepened answer: from the move, and after Toby's first answer
+                self.lat["deep"].append((time.time(), time.time() - job["t"]))
+                self.lat["deep_gap"].append((time.time(), (raw["ms"] - raw["ms_first"]) / 1000))
             res = toby_summary(raw, wtm, fcfg, ply)
             res.update(ratings=[white, black], clocks=[wt, bt], final=True)  # the clocks Toby was given
             a = self._slot(g, ply, fen)
@@ -523,6 +526,7 @@ class Pipeline:
         checks = a.setdefault("checks", {})
         lines = {l["uci"] for l in (a.get("sf") or {}).get("lines") or []}
         todo = [u for u in job["moves"] if u not in checks and u not in lines]
+        self.stats["check_moves_in_lines"] += sum(1 for u in job["moves"] if u in lines)
         if todo:
             got = await self._sf_check([sf], g.moves[:ply], todo)
             if g.fen_at(ply) != fen:
@@ -537,6 +541,7 @@ class Pipeline:
             if live and self.llm is not None and a.get("toby"):
                 await self._refute(sf, g, ply, job, a)
             self.final_checked.add((g.key, ply, fen))
+            self.lat["checks_per_position"].append((time.time(), len(checks)))  # a count, not seconds
             if live:
                 self.lat["checks"].append((time.time(), time.time() - job["t"]))
             self._maybe_done(g, ply, job, live)
