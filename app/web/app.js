@@ -553,7 +553,13 @@ function engineMoves(a) {
 }
 // Shapes for chessground + G.arrowData (what a tap on an arrow explains). Human arrows (Toby): the three likeliest
 // moves, plus the move stronger players prefer (↑) when it is not among them; labels ?! ? ?? / ↑.
-const ARROW_W = [12, 20];  // human arrows: thinnest and widest, in 1/64 of a square (chessground lineWidth)
+// Human arrow widths, in 1/64 of a square (chessground lineWidth), in three steps by how many players of this
+// rating choose the move (p): most of them (p >= ARROW_STEPS[0], forced or obvious), a normal move, or one that
+// fewer than 1 in 10 find (p < ARROW_STEPS[1]). 12 stays clearly wider than an engine line with its white casing
+// (~5/64), so an engine line never hides a human arrow; above 20 the arrowheads (4x the width) cover other pieces.
+const ARROW_W = [20, 16, 12];
+const ARROW_STEPS = [0.5, 0.1];
+const humanWidth = (p) => ((p || 0) >= ARROW_STEPS[0] ? ARROW_W[0] : (p || 0) >= ARROW_STEPS[1] ? ARROW_W[1] : ARROW_W[2]);
 function boardShapes(a, lastUci, tag) {
   G.arrowData = [];
   const shapes = [];
@@ -571,11 +577,6 @@ function boardShapes(a, lastUci, tag) {
       shown = [fm];
       eng = eng.filter((e) => e.uci === focus);
     }
-    // human arrow width (1/64 of a square) relative to the position's likeliest move: that one is always ARROW_W[1],
-    // the others in proportion, so the difference between 25% and 11% is visible. The thinnest (ARROW_W[0]) stays
-    // clearly wider than an engine line with its white casing (~5/64), so an engine line never hides a human arrow.
-    const pMax = Math.max(0.01, ...all.map((m) => m.p || 0));
-    const humanWidth = (p) => Math.round(ARROW_W[0] + (ARROW_W[1] - ARROW_W[0]) * Math.min(1, (p || 0) / pMax));
     // engine moves: thin blue lines with a white casing, all the same width, drawn by engineOnTop above everything
     // (also the human arrow of the same move and its label), while the thick coloured human arrows keep the visual
     // priority; each has its own small head, so moves along the same line stay apart
