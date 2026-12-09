@@ -555,9 +555,10 @@ function engineMoves(a) {
 // moves, plus the move stronger players prefer (↑) when it is not among them; labels ?! ? ?? / ↑.
 // Human arrow widths, in 1/64 of a square (chessground lineWidth), in three steps by how many players of this
 // rating choose the move (p): most of them (p >= ARROW_STEPS[0], forced or obvious), a normal move, or one that
-// fewer than 1 in 10 find (p < ARROW_STEPS[1]). 12 stays clearly wider than an engine line with its white casing
-// (~5/64), so an engine line never hides a human arrow; above 20 the arrowheads (4x the width) cover other pieces.
-const ARROW_W = [20, 16, 12];
+// fewer than 1 in 10 find (p < ARROW_STEPS[1]). chessground's arrowhead is 4 line widths wide, so 16 is the widest
+// line whose head stays within one square; 10 stays wider than an engine line with its white casing (~5/64), so an
+// engine line drawn over it still shows the human arrow's colour on both sides.
+const ARROW_W = [16, 13, 10];
 const ARROW_STEPS = [0.5, 0.1];
 const humanWidth = (p) => ((p || 0) >= ARROW_STEPS[0] ? ARROW_W[0] : (p || 0) >= ARROW_STEPS[1] ? ARROW_W[1] : ARROW_W[2]);
 function boardShapes(a, lastUci, tag) {
