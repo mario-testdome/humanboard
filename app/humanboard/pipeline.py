@@ -1,4 +1,9 @@
-"""Stage chain Stockfish -> Toby (-> LLM) with plain FIFO queues and stale-job handling.
+"""Analysis of positions: our Stockfish and Toby side by side (-> LLM), plain FIFO queues and stale-job handling.
+
+A new position goes to both queues at once. Toby's first answer is published as soon as it is there (arrows and
+chances, no marks) and queues our Stockfish's checks of the moves it shows; its final answer (deepened, waited for at
+most timing deep_wait_s) brings the marks; the engine stage comes from our Stockfish's own search; the checks update
+the position when they are done (see docs/architecture.md, "Pipeline").
 
 Every position job carries (game key, ply, full FEN). Before a stage starts:
   * the job is dropped if that ply no longer has that FEN (moves were corrected);
@@ -11,6 +16,7 @@ start-up / after a reconnect, and demoted jobs). A stage that is running is neve
 import asyncio
 import collections
 import itertools
+import json
 import logging
 import time
 
@@ -18,8 +24,7 @@ import chess
 
 from .coachfacts import threat_search
 from .engines import Stockfish, Toby
-from .features import (apply_reeval, best_option, grade, mark_stronger, reeval_candidates, set_played,
-                       toby_summary, update_cp_loss)
+from .features import check_set, first_view, grade, set_after, toby_summary, update_cp_loss
 
 log = logging.getLogger("pipeline")
 
@@ -43,10 +48,18 @@ class JobQueue:
         self.seq = itertools.count()
         self.cond = asyncio.Condition()
         self.own = 0  # viewers' own-line jobs queued
+        self.max_live = 0  # most game positions queued at once at levels view and shown (status)
 
     @staticmethod
     def ident(job):
-        return job["key"], job["ply"], job["fen"]
+        return job["key"], job["ply"], job["fen"], job.get("kind", "pos")
+
+    def oldest_wait(self):
+        """Seconds the oldest game position on a viewer's board or on screens (levels view and shown) has been
+        waiting since its move."""
+        now = time.time()
+        ts = [v[2].get("t", now) for v in self.pending.values() if v[0] in ("view", "shown")]
+        return now - min(ts) if ts else 0.0
 
     async def put_viewer(self, job):
         """A request of one viewer (own line, graph, coach data): served with the "view" level, first come first
@@ -82,6 +95,7 @@ class JobQueue:
                 s = next(self.seq)
                 self.pending[i] = (level, s, job)
                 self.q[level].append((s, job))
+            self.max_live = max(self.max_live, sum(1 for v in self.pending.values() if v[0] in ("view", "shown")))
             self.cond.notify()
 
     async def get(self):
@@ -127,6 +141,11 @@ class Pipeline:
         self.started = time.time()
         self.reclock_timers = {}  # game key -> timer for its recalculation on the clock
         self._bg = set()  # tasks started from timers (kept referenced)
+        self.check_queued = {}       # (key, ply, fen) -> moves queued for our Stockfish's checks
+        self.final_checked = set()   # (key, ply, fen) whose final check job is done
+        self.completed = set()       # (key, ply, fen) whose analysis is complete (_maybe_done)
+        self.on_done = None          # called with (game, ply) when a position's analysis is complete
+        self.relief_until = 0.0      # backlog relief (Toby's first answer only) was last on until then
 
     # ---- enqueue -------------------------------------------------------------------------
     async def position_added(self, g, ply, live, head=False):
@@ -136,7 +155,7 @@ class Pipeline:
         if fen is None:
             return
         a = g.analysis.get(ply)
-        done = a and a.get("fen") == fen and a.get("sf") and a.get("toby")
+        done = self._complete(a, fen)
         if ply == g.ply:
             # the game changed (move, correction, result): its timer is set again from this position's analysis
             # (at once if it is already analysed, else after Toby)
@@ -146,12 +165,18 @@ class Pipeline:
                 self.cancel_reclock(g.key)
         if not live and not self.cfg["backfill"]:
             return
-        if done:
+        if done or self._game_over(fen):
             return
         job = {"key": g.key, "ply": ply, "fen": fen, "t": time.time()}
         if head:
             job["head"] = True
-        await self.sf_q.put(job, live, self._level(job, live))
+        await self.sf_q.put(dict(job), live, self._level(job, live))
+        await self.toby_q.put(dict(job), live, self._level(job, live))
+
+    @staticmethod
+    def _complete(a, fen):
+        """The position's analysis is there: our Stockfish's search and Toby's final answer."""
+        return bool(a and a.get("fen") == fen and a.get("sf") and a.get("toby") and a["toby"].get("final", True))
 
     async def set_view(self, cid, g, ply):
         """Client cid has game g open at ply (g None: no game open). Its queued positions move up: that ply to
@@ -172,10 +197,14 @@ class Pipeline:
                                  key=lambda j: (j["ply"] < ply, abs(j["ply"] - ply))), "watched")
         fen = g.fen_at(ply)
         a = g.analysis.get(ply)
-        if ply not in queued and fen and self.held.get(g.key) != ply and not (
-                a and a.get("fen") == fen and a.get("sf") and a.get("toby")):
+        if ply not in queued and fen and self.held.get(g.key) != ply and not self._complete(a, fen) \
+                and not self._game_over(fen):
             # not queued (no backfill, or dropped): queue it now
-            await self.sf_q.put({"key": g.key, "ply": ply, "fen": fen, "t": time.time()}, False, "view")
+            job = {"key": g.key, "ply": ply, "fen": fen, "t": time.time()}
+            if not (a and a.get("fen") == fen and a.get("sf")):
+                await self.sf_q.put(dict(job), False, "view")
+            if not (a and a.get("fen") == fen and (a.get("toby") or {}).get("final", False)):
+                await self.toby_q.put(dict(job), False, "view")
 
     def _level(self, job, live):
         """Queue level of a job entering a stage (see JobQueue)."""
@@ -307,9 +336,11 @@ class Pipeline:
         tcfg = self.cfg["toby"]
         return all(abs(u - n) < max(tcfg["reclock_min_s"], tcfg["reclock_share"] * u) for u, n in zip(used, now))
 
-    async def _toby_raw(self, toby, g, moves, fen, white, black, wt, bt, step, fresh=False):
-        """Toby's raw answer for the position after moves (fen) of game g. Reused if it was computed for the same
-        ratings and close enough clocks. Returns (raw, [wt, bt] it was computed with)."""
+    async def _toby_raw(self, toby, g, moves, fen, white, black, wt, bt, step, fresh=False, deep_wait=0.0,
+                        on_first=None):
+        """Toby's raw answer for the position after moves (fen) of game g (deep_wait, on_first: engines.Toby).
+        Reused if it was computed for the same ratings and close enough clocks. Returns (raw, [wt, bt] it was
+        computed with)."""
         key = (g.key, len(moves), fen)
         c = self.toby_cache.get(key)
         if c and not fresh and c[0] == (white, black) and self._clocks_close(c[1], (wt, bt)):
@@ -317,7 +348,8 @@ class Pipeline:
             self.stats["toby_reused"] += 1
             return c[2], list(c[1])
         t0 = time.time()
-        raw = await toby.analyse(g.key, moves, white, black, g.base, g.inc, wt, bt)
+        raw = await toby.analyse(g.key, moves, white, black, g.base, g.inc, wt, bt, deep_wait=deep_wait,
+                                 on_first=on_first)
         self.busy[step] += time.time() - t0
         self._remember(self.toby_cache, key, ((white, black), (wt, bt), raw), self.CACHE_MAX)
         return raw, [wt, bt]
@@ -328,6 +360,8 @@ class Pipeline:
 
     # ---- workers ----------------------------------------------------------------------------
     async def sf_worker(self, idx):
+        """Our Stockfish: a position's search (published as the engine stage), its threat search for the AI coach,
+        and the check jobs (the moves Toby shows, see _queue_checks)."""
         sf = Stockfish(self.cfg, idx)
         self.engines.append(sf)
         while True:
@@ -343,39 +377,53 @@ class Pipeline:
                 if self.cfg["backfill"]:
                     await self.sf_q.put(job, False, self._level(job, False))
                 continue
-            if self._game_over(job["fen"]):
+            if job.get("kind", "pos") != "pos":
+                await self._run_checks(sf, g, job, live)
                 continue
-            a = self._slot(g, job["ply"], job["fen"])
+            ply = job["ply"]
+            a = self._slot(g, ply, job["fen"])
             if not a.get("sf"):
                 try:
-                    res = await self._sf_full(sf, g.moves[: job["ply"]], job["fen"], "sf")
+                    res = await self._sf_full(sf, g.moves[:ply], job["fen"], "sf")
                 except Exception:
                     self.stats["sf_errors"] += 1
                     await asyncio.sleep(1)
                     continue
-                if g.fen_at(job["ply"]) != job["fen"]:
+                if g.fen_at(ply) != job["fen"]:
                     continue
-                a = self._slot(g, job["ply"], job["fen"])
+                a = self._slot(g, ply, job["fen"])
                 a["sf"] = res
                 self.stats["sf_done"] += 1
                 if live:
                     self.lat["sf"].append((time.time(), time.time() - job["t"]))
-                await self.publish("analysis", {"key": g.key, "ply": job["ply"], "fen": job["fen"],
-                                                "stage": "sf", "data": res})
-            await self.toby_q.put(job, live, self._level(job, live))
+                await self.publish("analysis", {"key": g.key, "ply": ply, "fen": job["fen"], "stage": "sf", "data": res})
+                t = a.get("toby")
+                if t and t.get("final", True):
+                    update_cp_loss(t, res, a.get("checks"), ply % 2 == 0)
+            if live and self.llm is not None:
+                await self._threat(sf, g, ply, job, a)
+            self._maybe_done(g, ply, job, live)
+
+    def _deep_wait(self, live):
+        """Seconds Toby waits for its deepened answer: timing.deep_wait_s, or 0 (the first answer) while live
+        positions wait in the queue longer than timing.backlog_s (backlog relief), so the marks keep the budget."""
+        d = self.cfg["_derived"]
+        if self.toby_q.oldest_wait() > d["backlog_s"]:
+            self.stats["toby_relief"] += 1
+            self.relief_until = time.time() + 1.0
+            return 0.0
+        return d["deep_wait_s"]
 
     async def toby_worker(self, idx):
+        """Toby: its first answer is shown at once (arrows and chances, no marks) and starts our Stockfish's checks
+        of the moves it shows; its final answer (deepened, see engines.Toby) brings the marks."""
         toby = Toby(self.cfg, idx)
         try:
             await toby.start()
         except Exception:
             log.exception("toby %d did not start", idx)
+        self.engines.append(toby)
         fcfg = self.cfg["features"]
-        # our Stockfish for the checks of likely moves (side by side) and the refutation lines for the AI coach
-        # (started on first use)
-        refsf = [Stockfish(self.cfg, 100 * (k + 1) + idx)
-                 for k in range(max(1, int(self.cfg["stockfish"].get("check_engines") or 1)))]
-        self.engines += [toby] + refsf
         while True:
             job, live = await self.toby_q.get()
             if live == "viewer":
@@ -389,158 +437,160 @@ class Pipeline:
                 if self.cfg["backfill"]:
                     await self.toby_q.put(job, False, self._level(job, False))
                 continue
-            ply = job["ply"]
-            a = self._slot(g, ply, job["fen"])
-            if not a.get("toby") or job.get("redo"):
-                old = a.get("toby")
-                white, black = g.ratings()
-                wt, bt = self.clocks_now(g, ply)
-                try:
-                    raw, (wt, bt) = await self._toby_raw(toby, g, g.moves[:ply], job["fen"], white, black, wt, bt,
-                                                         "toby", fresh=bool(job.get("redo")))
-                except Exception:
-                    self.stats["toby_errors"] += 1
-                    continue
-                if g.fen_at(ply) != job["fen"]:
-                    continue
-                res = toby_summary(raw, ply % 2 == 0, fcfg)
-                res["ratings"] = [white, black]
-                res["clocks"] = [wt, bt]  # the clocks Toby was given (also when its answer was reused)
-                # quality on the scale of practical chances: where our Stockfish and Toby disagree about a likely
-                # move, Toby computes the position after it (kept when the position is recalculated for the clock)
-                sfa, wtm = a.get("sf"), ply % 2 == 0
-                # "↑": Toby's two rating-only distributions (same process) while our Stockfish checks the likely
-                # moves (its own process); done before the re-evaluation, which needs Toby again
-                level = None
-                level_task = None if old else asyncio.create_task(
-                    self._stronger(toby, g.moves[:ply], white if wtm else black))
-                if old and "sfCheck" in old:
-                    checks, reeval = old["sfCheck"], old.get("reeval") or {}
-                else:
-                    checks = await self._sf_check(refsf, g.moves[:ply], sfa, res)
-                    if level_task:
-                        level = await level_task
-                    reeval = {}
-                    cands = reeval_candidates(res, sfa, checks, wtm, fcfg)
-                    for uci in cands:
-                        r = await self._reeval(toby, g, ply, uci, white, black, wt, bt)
-                        if r:
-                            reeval[uci] = [round(x, 4) for x in r]
-                    if g.fen_at(ply) != job["fen"]:
-                        continue
-                res["sfCheck"], res["reeval"] = checks, reeval
-                update_cp_loss(res, sfa, checks, wtm)
-                apply_reeval(res, reeval, wtm)
-                grade(res, wtm, fcfg, ply)
-                if level_task and level is None:
-                    level = await level_task
-                if level:
-                    res["level"] = level
-                    mark_stronger(res, fcfg["stronger_gain"])  # after the re-evaluation: only a move that keeps the chances
-                a = self._slot(g, ply, job["fen"])
-                if old:  # recalculated with a later clock
-                    self.stats["toby_reclocked"] += 1
-                    if old.get("level"):
-                        res["level"] = old["level"]
-                        mark_stronger(res, self.cfg["features"]["stronger_gain"])
-                    if max(abs(x - y) for x, y in zip(old["wdl"], res["wdl"])) >= 0.03:
-                        for k in [k for k in a if k.startswith("llm")]:
-                            a.pop(k)           # texts describe the old chances: written again on request
-                        a.pop("explain", None)
-                a["toby"] = res
-                self.grade_played(g, ply)              # the move played from here, if the next position is known
-                await self.confirm_played(toby, g, ply)
-                prev = self.grade_played(g, ply - 1)   # the move that led here
-                if await self.confirm_played(toby, g, ply - 1):
-                    prev = g.analysis[ply - 1]["toby"]
-                self.stats["toby_done"] += 1
+            ply, fen = job["ply"], job["fen"]
+            if self._game_over(fen):
+                continue
+            a = self._slot(g, ply, fen)
+            old = a.get("toby")
+            if old and old.get("final", True) and not job.get("redo"):
+                continue
+            if old and not old.get("final", True):
+                old = None
+            white, black = g.ratings()
+            wt, bt = self.clocks_now(g, ply)
+            wtm = ply % 2 == 0
+
+            async def first(raw1, g=g, ply=ply, fen=fen, job=job, live=live, ratings=[white, black]):
+                job["first_seen"] = True
+                if g.fen_at(ply) != fen:
+                    return
+                r1 = toby_summary(raw1, wtm, fcfg, ply)
+                a1 = self._slot(g, ply, fen)
                 if live:
-                    self.schedule_reclock(g)
-                if live:
-                    self.lat["toby"].append((time.time(), time.time() - job["t"]))
-                await self.publish("analysis", {"key": g.key, "ply": ply, "fen": job["fen"],
-                                                "stage": "toby", "data": res})
-                if prev:
-                    await self.publish("analysis", {"key": g.key, "ply": ply - 1, "fen": g.fen_at(ply - 1),
-                                                    "stage": "toby", "data": prev})
-                if live and self.llm is not None:
-                    await self._refute(refsf[0], g, ply, job, a)
-            # AI coach texts are written on request (POST /api/coach) unless llm.auto is set
-            if self.llm is not None and self.cfg["llm"].get("auto"):
-                await self.llm.enqueue(job, live)
+                    self.lat["first"].append((time.time(), time.time() - job["t"]))
+                if not a1.get("toby"):
+                    view = dict(first_view(r1), ratings=ratings)
+                    a1["toby"] = view
+                    await self.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": "toby", "data": view})
+                await self._queue_checks(g, ply, job, live, r1)
+            try:
+                raw, (wt, bt) = await self._toby_raw(toby, g, g.moves[:ply], fen, white, black, wt, bt, "toby",
+                                                     fresh=bool(job.get("redo")), deep_wait=self._deep_wait(live),
+                                                     on_first=first)
+            except Exception:
+                self.stats["toby_errors"] += 1
+                continue
+            if g.fen_at(ply) != fen:
+                continue
+            self.stats["toby_deep" if raw.get("deep") else "toby_first_only"] += 1
+            if live and not job.get("first_seen"):
+                self.lat["first"].append((time.time(), time.time() - job["t"]))
+            res = toby_summary(raw, wtm, fcfg, ply)
+            res.update(ratings=[white, black], clocks=[wt, bt], final=True)  # the clocks Toby was given
+            a = self._slot(g, ply, fen)
+            res["sfCheck"] = a.setdefault("checks", {})
+            update_cp_loss(res, a.get("sf"), res["sfCheck"], wtm)
+            if old:  # recalculated with a later clock
+                self.stats["toby_reclocked"] += 1
+                if max(abs(x - y) for x, y in zip(old["wdl"], res["wdl"])) >= 0.03:
+                    for k in [k for k in a if k.startswith("llm")]:
+                        a.pop(k)           # texts describe the old chances: written again on request
+                    a.pop("explain", None)
+            a["toby"] = res
+            self.grade_played(g, ply)               # the move played from here, if the next position is known
+            prev = self.grade_played(g, ply - 1)    # the move that led here
+            self.stats["toby_done"] += 1
+            if live:
+                self.lat["marks"].append((time.time(), time.time() - job["t"]))
+                self.schedule_reclock(g)
+            await self.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": "toby", "data": res})
+            if prev:
+                await self.publish("analysis", {"key": g.key, "ply": ply - 1, "fen": g.fen_at(ply - 1),
+                                                "stage": "toby", "data": prev})
+            await self._queue_checks(g, ply, job, live, res, final=True)
+
+    # ---- our Stockfish's checks of the moves Toby shows ------------------------------------------------------------
+    async def _queue_checks(self, g, ply, job, live, res, final=False):
+        """Queue a check job for the moves of res our Stockfish has not searched yet (features.check_set): from
+        Toby's first answer as soon as it is there (in parallel with Toby's deepening), and from the final answer
+        the moves it adds. The final answer always queues one (possibly empty): it ends the position's analysis
+        (refutation for the AI coach, on_done)."""
+        fen = job["fen"]
+        a = self._slot(g, ply, fen)
+        k = (g.key, ply, fen)
+        queued = self.check_queued.setdefault(k, set())
+        todo = [u for u in check_set(res, self.cfg["features"]) if u not in a.get("checks", {}) and u not in queued]
+        if not todo and not final:
+            return
+        queued.update(todo)
+        cj = {"key": g.key, "ply": ply, "fen": fen, "t": job["t"], "kind": "final" if final else "check",
+              "moves": todo}
+        await self.sf_q.put(cj, live, self._level(job, live))
+
+    async def _run_checks(self, sf, g, job, live):
+        ply, fen, wtm = job["ply"], job["fen"], job["ply"] % 2 == 0
+        a = self._slot(g, ply, fen)
+        checks = a.setdefault("checks", {})
+        lines = {l["uci"] for l in (a.get("sf") or {}).get("lines") or []}
+        todo = [u for u in job["moves"] if u not in checks and u not in lines]
+        if todo:
+            got = await self._sf_check([sf], g.moves[:ply], todo)
+            if g.fen_at(ply) != fen:
+                return
+            checks.update(got)
+            t = a.get("toby")
+            if t and t.get("final", True):
+                t["sfCheck"] = checks
+                update_cp_loss(t, a.get("sf"), checks, wtm)
+                await self.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": "toby", "data": t})
+        if job["kind"] == "final":
+            if live and self.llm is not None and a.get("toby"):
+                await self._refute(sf, g, ply, job, a)
+            self.final_checked.add((g.key, ply, fen))
+            if live:
+                self.lat["checks"].append((time.time(), time.time() - job["t"]))
+            self._maybe_done(g, ply, job, live)
+
+    def _maybe_done(self, g, ply, job, live):
+        """A position's analysis is complete once our Stockfish's search and the final checks are done: then the AI
+        coach text (llm.auto) and on_done (the demo pack builder waits for it)."""
+        k = (g.key, ply, job["fen"])
+        a = g.analysis.get(ply) or {}
+        if k not in self.final_checked or not a.get("sf") or a.get("fen") != job["fen"] or k in self.completed:
+            return
+        self.completed.add(k)
+        self.check_queued.pop(k, None)
+        if live:
+            self.lat["done"].append((time.time(), time.time() - job["t"]))
+        if self.llm is not None and self.cfg["llm"].get("auto"):
+            task = asyncio.get_running_loop().create_task(self.llm.enqueue(job, live))
+            self._bg.add(task)
+            task.add_done_callback(self._bg.discard)
+        if self.on_done is not None:
+            self.on_done(g, ply)
 
     def grade_played(self, g, ply):
-        """Grade the move played from ply with Toby's chances in the position after it (features.set_played),
-        once both positions have Toby's analysis. Returns the position's Toby result if the move's value changed."""
+        """Grade the move played from ply (Toby's final answer there), like its arrow: from the same values. A move
+        Toby did not list gets Toby's chances in the position after it (once that position has Toby's answer).
+        Returns the position's Toby result if the grading changed."""
         if ply < 0 or ply >= len(g.moves):
             return None
         a, nx = g.analysis.get(ply) or {}, g.analysis.get(ply + 1) or {}
         t, tn = a.get("toby"), nx.get("toby")
-        if not t or not tn or a.get("fen") != g.fen_at(ply) or nx.get("fen") != g.fen_at(ply + 1):
+        if not t or not t.get("final", True) or a.get("fen") != g.fen_at(ply):
             return None
-        before = (t.get("played") or {}).get("es")
-        wtm = ply % 2 == 0
-        s0, s1 = a.get("sf") or {}, nx.get("sf") or {}
-        cpl = None  # objective cost from our Stockfish before and after (only guards against marking a near-best move)
-        if s0.get("cp") is not None and s1.get("cp") is not None:
-            cpl = max(0, (s0["cp"] - s1["cp"]) if wtm else (s1["cp"] - s0["cp"]))
-        set_played(t, g.moves[ply], g.sans[ply], tn["wdl"], wtm, cpl)
-        fcfg = self.cfg["features"]
+        fcfg, wtm, uci = self.cfg["features"], ply % 2 == 0, g.moves[ply]
+        before = json.dumps([t["moves"], t.get("played")], sort_keys=True)
+        m = next((x for x in t["moves"] if x["uci"] == uci), None)
+        if m is not None:
+            m["played"] = True
+            t["played"] = {"uci": uci}
+        else:
+            if not tn or nx.get("fen") != g.fen_at(ply + 1):
+                return None
+            m = {"uci": uci, "san": g.sans[ply], "p": 0.0, "played": True}
+            set_after(m, tn["wdl"], wtm)
+            s0, s1 = a.get("sf") or {}, nx.get("sf") or {}
+            if s0.get("cp") is not None and s1.get("cp") is not None:  # objective cost, for the AI coach
+                m["cpLoss"] = max(0, (s0["cp"] - s1["cp"]) if wtm else (s1["cp"] - s0["cp"]))
+            t["played"] = m
         grade(t, wtm, fcfg, ply)
-        if t.get("level"):
-            mark_stronger(t, fcfg["stronger_gain"])
-        return t if t["played"]["es"] != before else None
+        return t if json.dumps([t["moves"], t.get("played")], sort_keys=True) != before else None
 
-    async def confirm_played(self, toby, g, ply):
-        """A ? or ?? of the move played from ply compares Toby's chances after it with the best option's value
-        from the position before. Before the mark stays, Toby values that option from the position after it too
-        (one call, only for such a mark), so both are valued alike. Returns True if the grading changed."""
-        a = g.analysis.get(ply) or {}
-        t = a.get("toby")
-        pl = (t or {}).get("played")
-        if not pl or pl.get("cls") != "mistake":
-            return False
-        fcfg, wtm = self.cfg["features"], ply % 2 == 0
-        best = best_option(t, fcfg)
-        if not best or best.get("reeval") or best.get("played") or not t.get("ratings") or not t.get("clocks"):
-            return False
-        (white, black), (wt, bt) = t["ratings"], t["clocks"]
-        r = await self._reeval(toby, g, ply, best["uci"], white, black, wt, bt)
-        if not r or g.fen_at(ply) != a.get("fen") or g.analysis.get(ply, {}).get("toby") is not t:
-            return False
-        t.setdefault("reeval", {})[best["uci"]] = [round(x, 4) for x in r]
-        apply_reeval(t, {best["uci"]: r}, wtm)
-        grade(t, wtm, fcfg, ply)
-        if t.get("level"):
-            mark_stronger(t, fcfg["stronger_gain"])
-        return True
-
-    async def _stronger(self, toby, moves, own):
-        """What players stronger by toby.stronger_gap choose here (Toby's rating-only distributions for the own
-        rating and the stronger one): kept for the AI coach, and mark_stronger flags the move they choose clearly
-        more often (the "↑" on the board). Returns res["level"] or None."""
-        gap = int(self.cfg["toby"].get("stronger_gap") or 0)
-        if not gap or not own:
-            return None
-        strong = min(2800, int(own) + gap)
-        t0 = time.time()
-        try:
-            d = await toby.curve(moves, [int(own), strong], n=8)
-        except Exception:
-            self.stats["level_errors"] += 1
-            return None
-        finally:
-            self.busy["stronger"] += time.time() - t0
-        return {"own": int(own), "strong": strong, "distOwn": d[0], "distStrong": d[1]}
-
-    async def _sf_check(self, sfs, moves, sfa, res):
-        """Our Stockfish on each likely human move (p >= features.sf_check_min_p, except its own best move), one
-        search per move with stockfish.check_nodes: deeper than the position's multi-line search, which shares its
-        nodes among 5 moves. Returns {uci: line} (kept with the position, also shown as the move's engine line)."""
-        if not sfa or not sfa.get("lines"):
-            return {}
-        min_p = self.cfg["features"]["sf_check_min_p"]
-        todo = [m["uci"] for m in res["moves"] if m["p"] >= min_p and m["uci"] != sfa.get("best")]
+    async def _sf_check(self, sfs, moves, todo):
+        """Our Stockfish on each move in todo, one search per move with stockfish.check_nodes (as deep as one line of
+        the position's own search). Returns {uci: line} (kept with the position, also shown as the move's engine
+        line)."""
         out = {}
 
         async def run(sf, ucis):  # one engine's share, one move after another
@@ -558,30 +608,6 @@ class Pipeline:
                 self.stats["check_done"] += 1
         await asyncio.gather(*(run(sf, todo[k::len(sfs)]) for k, sf in enumerate(sfs)))
         return out
-
-    async def _reeval(self, toby, g, ply, uci, white, black, wt, bt):
-        """Toby's chances (W/D/L, white's view) in the position after move uci from ply; the mover gets the
-        increment. A position that is over is scored directly."""
-        b = chess.Board(g.fen_at(ply))
-        b.push_uci(uci)
-        if b.is_game_over(claim_draw=False):
-            o = b.outcome(claim_draw=False)
-            return [1.0, 0.0, 0.0] if o.winner is chess.WHITE else [0.0, 0.0, 1.0] if o.winner is chess.BLACK else [0.0, 1.0, 0.0]
-        if ply % 2 == 0:
-            wt += g.inc or 0
-        else:
-            bt += g.inc or 0
-        try:
-            # the same call as Toby's analysis of that position once the move is played (then reused)
-            raw, _ = await self._toby_raw(toby, g, g.moves[:ply] + [uci], b.fen(), white, black, wt, bt, "reeval")
-        except Exception:
-            self.stats["reeval_errors"] += 1
-            return None
-        w, d, l = raw["pos_wdl"]
-        t = (w + d + l) or 1
-        mover = [w / t, d / t, l / t]  # side to move after the move
-        self.stats["reeval_done"] += 1
-        return mover if ply % 2 == 1 else mover[::-1]
     async def _refute(self, sf, g, ply, job, a):
         """The AI coach's extra searches of a position: the opponent's threat (see _threat), then, if a likely human
         move (>= 10 %) is dubious or a mistake and not the engine's choice, the position after it, so the AI
@@ -757,16 +783,25 @@ class Pipeline:
         def pct(xs, q):
             xs = sorted(xs)
             return round(xs[min(len(xs) - 1, int(q * len(xs)))], 2) if xs else None
+        d = self.cfg["_derived"]
         return {
             "llm": self.llm.status() if self.llm else None,
             "queues": {"sf": self.sf_q.sizes(), "toby": self.toby_q.sizes()},
+            # how the machine is used (hardware.plan / calibrate) and the wait timers (config "timing")
+            "workers": {k: d.get(k) for k in ("cores", "device", "gpu", "toby_processes", "toby_threads",
+                                              "stockfish_instances", "costs", "calibrated", "note")},
+            "timers": {k: d.get(k) for k in ("marks_s", "deep_wait_s", "backlog_s", "first_p90_s", "deep_p90_s")},
+            "mode": "relief" if time.time() < self.relief_until else "normal",
+            "oldest_wait_s": round(self.toby_q.oldest_wait(), 2),
+            "queue_max_live": {"sf": self.sf_q.max_live, "toby": self.toby_q.max_live},
             "views": sorted(set(self.views.values())),
             "stats": dict(self.stats),
-            # engine seconds per step since the start: sf (our Stockfish, positions), check (our Stockfish, likely
-            # moves, run by the Toby workers), toby, reeval, stronger (Toby), refute, viewer, viewer_toby
+            # engine seconds per step since the start: sf (our Stockfish, positions), check (our Stockfish, single
+            # moves), toby, threat, refute, viewer, viewer_toby. Latency (live positions, seconds from the move):
+            # first (Toby's first answer), sf (engine), marks (Toby's final answer), checks, done (all of it)
             "busy_s": {k: round(v) for k, v in sorted(self.busy.items())}, "uptime_s": round(time.time() - self.started),
             "cached": {"sf": len(self.sf_cache), "toby": len(self.toby_cache)},
-            "latency_live_s_last10min": {k: {"n": len(xs), "p50": pct(xs, .5), "p95": pct(xs, .95), "max": pct(xs, 1)}
+            "latency_live_s_last10min": {k: {"n": len(xs), "p50": pct(xs, .5), "p90": pct(xs, .9), "p95": pct(xs, .95), "max": pct(xs, 1)}
                                          for k, xs in ((k, [x for t, x in v if t > time.time() - 600]) for k, v in self.lat.items())},
         }
 

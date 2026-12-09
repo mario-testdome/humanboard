@@ -217,7 +217,7 @@ def make_app(cfg, tournament, pipeline, hub):
         a = g.analysis.get(ply)
         if a and a.get("fen") != fen:
             a = None
-        if not a or not a.get("toby"):
+        if not a or not a.get("toby") or not a["toby"].get("final", True):  # marks still on the way
             return web.json_response({"notready": True}, status=409)
         store = a.setdefault("explain", {})
         skey = uci if lang == "en" else f"{uci}|{lang}"  # explanations are kept per language
@@ -286,7 +286,7 @@ def make_app(cfg, tournament, pipeline, hub):
         a = g.analysis.get(ply)
         if a and a.get("fen") != fen:
             a = None
-        if not a or not a.get("toby"):
+        if not a or not a.get("toby") or not a["toby"].get("final", True):  # marks still on the way
             return web.json_response({"notready": True}, status=409)
         stage = "llm" if lang == "en" else f"llm_{lang}"  # coach texts are kept per language
         if a.get(stage):

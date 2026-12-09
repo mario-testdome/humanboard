@@ -423,9 +423,9 @@ def turning_point(g, ply):
         if t0.get("wdl") and t1.get("wdl"):
             es = lambda w: w[0] + w[1] / 2 if p % 2 == 0 else w[2] + w[1] / 2
             swing = es(t1["wdl"]) - es(t0["wdl"])
-        if mark in ("blunder", "mistake", "find") or (swing is not None and abs(swing) >= L.SWING):
+        if mark in ("blunder", "mistake", "excellent") or (swing is not None and abs(swing) >= L.SWING):
             mv = f"{p // 2 + 1}{'.' if p % 2 == 0 else '...'}{g.sans[p]}"
-            what = {"blunder": "a blunder", "mistake": "a mistake", "find": "a great find"}.get(mark) or \
+            what = {"blunder": "a blunder", "mistake": "a mistake", "excellent": "an excellent move"}.get(mark) or \
                 f"a big swing in practical chances"
             now = L.board_word((g.analysis.get(ply) or {}).get("sf")) or "unclear"
             return f"Turning point: {mv} ({what} by {SIDE[p % 2 == 0]}); since then, with best play {now}."

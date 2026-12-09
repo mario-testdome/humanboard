@@ -98,5 +98,7 @@ def run(cfg):
     print(("OK       " if good else "PROBLEM  ") + text)
     ok &= good
     d = cfg["_derived"]
-    print(f"Server: {d['cores']} cores -> {d['stockfish_instances']} Stockfish and {d['toby_processes']} Toby workers")
+    gpu = f" ({d['gpu']['name']})" if d.get("gpu") else ""
+    print(f"Server: {d['cores']} cores, Toby on {d['device']}{gpu} -> {d['stockfish_instances']} Stockfish and "
+          f"{d['toby_processes']} Toby workers (before the start-up calibration)" + (f"; {d['note']}" if d.get("note") else ""))
     return ok

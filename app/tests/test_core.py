@@ -2,14 +2,14 @@
 game updates with corrections, and the per-client event filter. Run: python -m pytest tests"""
 import asyncio
 import json
+import time
 
 import chess
 import pytest
 
 from humanboard import config as config_mod
 from humanboard.engines import TobyError, parse_block
-from humanboard.features import (apply_reeval, grade, mark_stronger, reeval_candidates, set_played, toby_summary,
-                              update_cp_loss)
+from humanboard.features import check_set, first_view, grade, toby_summary, update_cp_loss
 from humanboard.server import Hub
 from humanboard.state import Tournament, effective_ratings, parse_tc
 
@@ -32,8 +32,7 @@ def test_parse_block_reads_moves_values_and_position():
     assert [m["uci"] for m in r["moves"]] == ["e2e4", "d2d4", "f2f3"]
     e4 = r["moves"][0]
     assert e4["san"] == "e4" and e4["p"] == 0.55 and e4["maia"] == 0.50 and e4["es"] == 0.575
-    assert e4["wdl"] == [400, 350, 250] and e4["cp_stm"] == 30
-    assert r["moves"][2]["cp_stm"] == -10000  # mate against the mover
+    assert e4["wdl"] == [400, 350, 250]
     assert r["pos_wdl"] == [395, 352, 253] and r["others"] == 0.05
 
 
@@ -50,95 +49,217 @@ def test_toby_summary_classes_chances_and_tempting():
     assert s["moves"][0]["wdl"] == [0.25, 0.35, 0.4]
     assert s["mine"] == pytest.approx(0.05)
     f3 = next(m for m in s["moves"] if m["uci"] == "f2f3")
-    assert f3["tempting"] and f3["cpLoss"] == 10030
-    # marks against the best sure option (e4, 0.575 for the mover): f3 gives away 0.225
+    assert f3["tempting"] and f3["es0"] == f3["es"] == 0.35
+    assert "cpLoss" not in f3 and "cpT" not in f3  # Toby's "score cp" is its own W/D/L, not Stockfish's
+    # marks against the best option (e4, 0.575 for the mover): f3 gives away 0.225
     assert f3["mark"] == "blunder" and f3["drop"] == pytest.approx(0.225) and "mark" not in s["moves"][0]
-    assert not any(m.get("find") for m in s["moves"])
 
 
-def test_find_mark_for_a_rare_strong_move():
-    block = [l.replace("f2f3 san f3 prob 0.05 maia 0.15 wdl 200 300 500 es 0.350",
-                       "f2f3 san f3 prob 0.05 maia 0.15 wdl 500 300 200 es 0.650") for l in BLOCK]
-    s = toby_summary(parse_block(block), white_to_move=True, fcfg=FEATURES)
+def test_first_answer_is_shown_without_marks():
+    s = toby_summary(parse_block(BLOCK), white_to_move=True, fcfg=FEATURES, ply=20)
+    v = first_view(s)
+    assert v["final"] is False and "mine" not in v and v["wdl"] == s["wdl"]
+    assert all(m["cls"] == "good" and "mark" not in m and "drop" not in m for m in v["moves"])
+    assert s["moves"][2]["mark"] == "blunder"  # the summary itself is unchanged
+
+
+def test_very_good_and_excellent_from_the_gain_over_the_average():
+    def summary(es):
+        block = [l.replace("f2f3 san f3 prob 0.05 maia 0.15 wdl 200 300 500 es 0.350",
+                           f"f2f3 san f3 prob 0.05 maia 0.15 wdl 500 300 200 es {es}") for l in BLOCK]
+        return toby_summary(parse_block(block), white_to_move=True, fcfg=FEATURES)
+    s = summary(0.650)
     f3 = next(m for m in s["moves"] if m["uci"] == "f2f3")
-    assert f3["find"] and f3["cls"] == "good" and "mark" not in f3
-    grade(s, True, FEATURES, ply=FEATURES["find_min_ply"] - 1)  # in the opening: no "!"
-    assert not f3.get("find") and f3["cls"] == "good"
-    grade(s, True, FEATURES, ply=FEATURES["find_min_ply"])
-    assert f3["find"]
+    grade(s, True, FEATURES, ply=FEATURES["praise_min_ply"])
+    # f3 is the best option; the average of the listed moves is 0.577, so f3 gains 0.073: "!"
+    assert s["avg"] == pytest.approx(0.5771, abs=1e-4) and f3["drop"] == 0
+    assert f3["mark"] == "very_good" and f3["cls"] == "good" and f3["gain"] == pytest.approx(0.0729, abs=1e-4)
+    assert s["moves"][0]["mark"] == "inaccuracy"  # e4 is now 0.075 behind f3
+    grade(s, True, FEATURES, ply=FEATURES["praise_min_ply"] - 1)  # in the opening: no "!"
+    assert "mark" not in f3
+    s = summary(0.700)
+    grade(s, True, FEATURES, ply=20)
+    assert next(m for m in s["moves"] if m["uci"] == "f2f3")["mark"] == "excellent"
 
 
-def test_disagreement_with_stockfish_revalues_the_move_from_the_position_after_it():
+def test_check_set_follows_the_arrows_the_praised_moves_and_the_best_option():
     s = toby_summary(parse_block(BLOCK), white_to_move=True, fcfg=FEATURES)
-    d4 = next(m for m in s["moves"] if m["uci"] == "d2d4")
-    assert d4["cls"] == "good"
-    sf = {"lines": [{"uci": "e2e4", "cp": 30, "mate": None, "wp": 0.528}]}
-    # our Stockfish: d4 loses clearly; Toby thought it kept the chances -> Toby looks at the position after d4
-    checks = {"d2d4": {"san": "d4", "cp": -150, "mate": None, "wp": 0.365, "pv": ["d4"], "pvUci": ["d2d4"]}}
-    assert reeval_candidates(s, sf, checks, True, FEATURES) == ["d2d4"]
-    update_cp_loss(s, sf, checks, True)
-    assert d4["cpLoss"] == 180
-    mine = s["mine"]
-    apply_reeval(s, {"d2d4": [0.2, 0.3, 0.5]}, True)  # Toby after d4: White's chances are worse
-    grade(s, True, FEATURES)
-    assert d4["cls"] == "mistake" and d4["mark"] == "blunder" and d4["reeval"] and s["mine"] > mine
-    # ... or Toby confirms the move in practice (a draw it is happy with): it stays good, Stockfish marks nothing
-    s = toby_summary(parse_block(BLOCK), white_to_move=True, fcfg=FEATURES)
-    apply_reeval(s, {"d2d4": [0.395, 0.352, 0.253]}, True)
-    grade(s, True, FEATURES)
-    assert next(m for m in s["moves"] if m["uci"] == "d2d4")["cls"] == "good"
-    # small disagreement: no extra Toby call
-    checks["d2d4"].update(cp=10, wp=0.51)
-    assert reeval_candidates(s, sf, checks, True, FEATURES) == []
-
-def test_a_move_most_players_choose_is_marked_when_it_throws_chances_away():
-    block = [l.replace("e2e4 san e4 prob 0.55 maia 0.50 wdl 400 350 250 es 0.575",
-                       "e2e4 san e4 prob 0.80 maia 0.80 wdl 250 300 450 es 0.400")
-              .replace("d2d4 san d4 prob 0.35 maia 0.30 wdl 390 360 250 es 0.570",
-                       "d2d4 san d4 prob 0.15 maia 0.15 wdl 450 300 250 es 0.600")
-              .replace("score cp 30 wdl", "score cp -40 wdl").replace("score cp 25 nodes", "score cp 50 nodes")
-             for l in BLOCK]
-    s = toby_summary(parse_block(block), white_to_move=True, fcfg=FEATURES)
-    e4 = next(m for m in s["moves"] if m["uci"] == "e2e4")
-    # the position's average is close to e4 (most players choose it), but d4 kept 0.2 more of the expected score
-    assert e4["mark"] == "blunder" and e4["drop"] == pytest.approx(0.2) and s["mine"] >= 0.8
+    grade(s, True, FEATURES, ply=20)
+    assert check_set(s, FEATURES) == ["e2e4", "d2d4", "f2f3"]
+    two = dict(FEATURES, arrows=2)
+    assert check_set(s, two) == ["e2e4", "d2d4"]
+    f3 = next(m for m in s["moves"] if m["uci"] == "f2f3")
+    f3.update(es=0.65, es0=0.65)  # now the best option and a "!": checked although it has no arrow of its own
+    grade(s, True, two, ply=20)
+    assert f3["mark"] == "very_good" and check_set(s, two) == ["e2e4", "d2d4", "f2f3"]
 
 
-def test_played_move_is_valued_from_the_position_after_it():
-    s = toby_summary(parse_block(BLOCK), white_to_move=True, fcfg=FEATURES)
-    # a move outside Toby's list, valued from Toby's chances after it (never from Stockfish)
-    set_played(s, "g1f3", "Nf3", [0.2, 0.3, 0.5], True, cp_loss=150)
-    grade(s, True, FEATURES)
-    assert s["played"]["mark"] == "blunder" and s["played"]["cls"] == "mistake"
-    assert s["mine"] == pytest.approx(0.05) and all(m["uci"] != "g1f3" for m in s["moves"])  # f3 only
-    # Toby's quick check liked d4, the position after it shows the damage: its arrow and its mark agree
-    s = toby_summary(parse_block(BLOCK), white_to_move=True, fcfg=FEATURES)
-    d4 = next(m for m in s["moves"] if m["uci"] == "d2d4")
-    d4["cpLoss"] = 120
-    set_played(s, "d2d4", "d4", [0.3, 0.3, 0.4], True)
-    grade(s, True, FEATURES)
-    assert d4["mark"] == s["played"]["mark"] == "mistake" and d4["played"] and s["played"]["p"] == 0.35
-    # within near_best_cp of the engine's best move: no mark, however the chances went
-    d4["cpLoss"] = 20
-    grade(s, True, FEATURES)
-    assert "mark" not in d4 and d4["cls"] == "good" and "mark" not in s["played"]
+def derived(**k):
+    return dict({"cores": 4, "device": "cpu", "toby_processes": 1, "toby_threads": 3, "stockfish_instances": 1,
+                 "marks_s": 4.4, "deep_wait_s": 3.8, "backlog_s": 2.0}, **k)
 
 
-def test_pipeline_grades_the_played_move_once_the_next_position_is_known():
+def test_checks_of_the_moves_shown_run_on_our_stockfish_and_update_the_position():
     from humanboard.pipeline import Pipeline
 
-    async def publish(event, data):
-        pass
-    t = Tournament(config_mod.DEFAULTS)
-    p = Pipeline(config_mod.DEFAULTS, t, publish)
-    g, _, _ = t.upsert(0, {"group": "A"}, pgn(["g1f3", "e7e5"]))
-    res = toby_summary(parse_block(BLOCK), white_to_move=True, fcfg=FEATURES)
-    g.analysis[0] = {"fen": g.fens[0], "sf": {"cp": 30}, "toby": res}
-    assert p.grade_played(g, 0) is None  # the position after Nf3 is not analysed yet
-    g.analysis[1] = {"fen": g.fens[1], "sf": {"cp": -120}, "toby": {"wdl": [0.2, 0.3, 0.5]}}
-    assert p.grade_played(g, 0) is res and res["played"]["san"] == "Nf3" and res["played"]["mark"] == "blunder"
-    assert p.grade_played(g, 0) is None  # nothing changed
+    class FakeSF:
+        searched = []
 
+        async def analyse(self, moves, root=None, nodes=None, **k):
+            u = root[0]
+            self.searched.append(u)
+            cp = {"d2d4": 20, "f2f3": -900}[u]
+            return {"lines": [{"uci": u, "san": u, "cp": cp, "mate": None, "wp": 0.5, "pv": [u], "pvUci": [u]}]}
+
+    async def go():
+        t = tournament()
+        t.cfg["_derived"] = derived()
+        sent = []
+
+        async def publish(ev, data):
+            sent.append(data["stage"])
+        p = Pipeline(t.cfg, t, publish)
+        done = []
+        p.on_done = lambda g, ply: done.append(ply)
+        g, _, _ = t.upsert(0, {"group": "A"}, pgn([]))
+        res = toby_summary(parse_block(BLOCK), white_to_move=True, fcfg=FEATURES, ply=0)
+        res["final"] = True
+        job = {"key": g.key, "ply": 0, "fen": g.fens[0], "t": 0.0}
+        await p._queue_checks(g, 0, job, False, res)          # from Toby's first answer
+        a = p._slot(g, 0, g.fens[0])
+        a["sf"] = {"best": "e2e4", "cp": 30, "lines": [{"uci": "e2e4", "cp": 30, "mate": None}]}
+        a["toby"] = res
+        cj, live = await p.sf_q.get()
+        assert cj["kind"] == "check" and cj["moves"] == ["e2e4", "d2d4", "f2f3"]
+        await p._run_checks(FakeSF(), g, cj, live)
+        # e4 is in the position's own lines: only d4 and f3 searched alone
+        assert FakeSF.searched == ["d2d4", "f2f3"] and sorted(a["checks"]) == ["d2d4", "f2f3"]
+        assert res["sfCheck"] is a["checks"] and res["moves"][1]["cpLoss"] == 10 and sent == ["toby"]
+        await p._queue_checks(g, 0, job, False, res, final=True)  # nothing new: an empty final job
+        fj, live = await p.sf_q.get()
+        assert fj["kind"] == "final" and fj["moves"] == [] and done == []
+        await p._run_checks(FakeSF(), g, fj, live)
+        assert done == [0] and FakeSF.searched == ["d2d4", "f2f3"]
+    asyncio.run(go())
+
+
+def test_played_move_is_graded_like_its_arrow():
+    from humanboard.pipeline import Pipeline
+
+    def go(played, next_wdl=(0.2, 0.3, 0.5)):
+        t = tournament()
+        p = Pipeline(t.cfg, t, None)
+        g, _, _ = t.upsert(0, {"group": "A"}, pgn([played, "e7e5"]))
+        res = toby_summary(parse_block(BLOCK), white_to_move=True, fcfg=FEATURES, ply=0)
+        res["final"] = True
+        g.analysis[0] = {"fen": g.fens[0], "sf": {"cp": 30, "mate": None}, "toby": res}
+        first = p.grade_played(g, 0)
+        g.analysis[1] = {"fen": g.fens[1], "sf": {"cp": -100, "mate": None},
+                         "toby": {"wdl": list(next_wdl), "moves": [], "final": True}}
+        second = p.grade_played(g, 0)
+        return res, first, second
+
+    # f3 as Toby saw it: graded at once, from the same values as its arrow
+    res, first, second = go("f2f3")
+    assert first is res and second is None and res["played"]["mark"] == "blunder" == res["moves"][2]["mark"]
+    # a move Toby did not list: valued with Toby's chances after it, once that position is analysed
+    res, first, second = go("g1f3")
+    pl = res["played"]
+    assert first is None and second is res
+    assert pl["uci"] == "g1f3" and pl["after"] and pl["es"] == 0.35 and pl["mark"] == "blunder"
+    assert pl["cpLoss"] == 130 and all(m["uci"] != "g1f3" for m in res["moves"])
+
+
+def test_toby_waits_for_the_deepened_answer_at_most_deep_wait():
+    from humanboard.engines import Toby
+
+    deep = [l.replace("es 0.575", "es 0.540") for l in BLOCK]
+
+    class FakeToby(Toby):
+        def __init__(self, lines, gap):
+            super().__init__({"toby": {"timeout_s": 30, "path": "x"}}, 0)
+            self.lines, self.gap, self.sent, self.proc = list(lines), gap, [], object()
+            self.opts = ("g", 2000, 1900, 5400, 30)
+
+        async def _send(self, s):
+            self.sent.append(s)
+            if s == "stop":
+                self.lines = ["bestmove e2e4"]
+
+        async def _line(self, timeout):
+            if not self.lines:
+                raise asyncio.TimeoutError
+            line = self.lines.pop(0)
+            if line == "WAIT":
+                if self.gap > timeout:
+                    await asyncio.sleep(timeout)
+                    raise asyncio.TimeoutError
+                await asyncio.sleep(self.gap)
+                return self.lines.pop(0)
+            return line
+
+    stream = BLOCK + ["info string toby end stage 3", "WAIT"] + deep + ["info string toby end stage 3"]
+    firsts = []
+
+    async def on_first(raw):
+        firsts.append(raw["moves"][0]["es"])
+
+    async def go(gap, wait):
+        tb = FakeToby(stream, gap)
+        return await tb._analyse("g", [], 2000, 1900, 5400, 30, 5400, 5400, wait, on_first)
+    r = asyncio.run(go(0.05, 1.0))
+    assert r["deep"] and r["moves"][0]["es"] == 0.540 and firsts == [0.575]
+    r = asyncio.run(go(0.5, 0.1))   # the deepened answer is late: the first one is kept
+    assert not r["deep"] and r["moves"][0]["es"] == 0.575
+    r = asyncio.run(go(0.05, 0))    # backlog relief: the first answer, no waiting, no on_first
+    assert not r["deep"] and firsts == [0.575, 0.575]
+
+
+def test_sizing_splits_the_cores_by_cost_and_respects_video_memory():
+    from humanboard import hardware
+    cfg = config_mod._merge(config_mod.DEFAULTS, {})
+    cfg["toby"]["path"] = "/x/toby"
+    gpu8 = [{"name": "RTX 4060", "total_mb": 8188, "used_mb": 1300}]
+    d = hardware.plan(cfg, cores=16, gpu_list=gpu8, cuda=True)
+    # 15 cores: Toby's share 15 x 2.2 / 5.9 = 5.6 cores at 1.1 per process -> 5, but 8 GB hold only 4
+    assert d["device"] == "gpu" and d["gpu"]["vram_cap"] == 4 and d["toby_processes"] == 4
+    assert d["stockfish_instances"] == 10   # every core left: 15 - 4 x 1.1
+    d = hardware.plan(cfg, cores=16, gpu_list=gpu8, cuda=False)  # Toby Light: CPU only, said so
+    assert d["device"] == "cpu" and "note" in d and d["toby_processes"] == 2 and d["stockfish_instances"] == 2
+    d = hardware.plan(cfg, cores=8, gpu_list=[], cuda=False)
+    assert d["toby_processes"] == 1 and d["stockfish_instances"] == 1
+    cfg["toby"]["device"] = "gpu"
+    with pytest.raises(ValueError):
+        hardware.plan(cfg, cores=8, gpu_list=[], cuda=True)
+    cfg["toby"].update(device="auto", processes=3)
+    cfg["stockfish"]["instances"] = 5
+    d = hardware.plan(cfg, cores=8, gpu_list=[], cuda=False)
+    assert d["toby_processes"] == 3 and d["stockfish_instances"] == 5  # set in the settings: kept
+
+
+def test_timers_keep_the_ten_second_budget():
+    from humanboard import hardware
+    cfg = config_mod._merge(config_mod.DEFAULTS, {})
+    t = hardware.timers(cfg, {"device": "gpu", "costs": {"first_p90": 0.6, "deep_p90": 1.8}})
+    assert t["marks_s"] == 4.4 and t["deep_wait_s"] == 3.8 and t["backlog_s"] == 2.0
+    # a slower machine: a shorter wait for the deepened answer, never past the budget
+    t = hardware.timers(cfg, {"device": "cpu", "costs": {"first_p90": 3.0, "deep_p90": 6.0}})
+    assert t["deep_wait_s"] == 1.4 and t["backlog_s"] == 0.0
+    cfg["timing"]["deep_wait_s"] = 2.5
+    assert hardware.timers(cfg, {"costs": {}})["deep_wait_s"] == 2.5
+
+
+def test_backlog_relief_takes_the_first_answer_while_live_positions_wait():
+    from humanboard.pipeline import Pipeline
+
+    async def go():
+        t = tournament()
+        t.cfg["_derived"] = derived()
+        p = Pipeline(t.cfg, t, None)
+        assert p._deep_wait(True) == 3.8
+        await p.toby_q.put({"key": "A", "ply": 3, "fen": "f", "t": time.time() - 5}, True)
+        assert p._deep_wait(True) == 0.0 and p.status()["mode"] == "relief"
+    asyncio.run(go())
 
 def test_queue_levels_viewed_shown_watched_rest():
     from humanboard.pipeline import JobQueue
@@ -156,18 +277,6 @@ def test_queue_levels_viewed_shown_watched_rest():
         assert [(x["key"], x["ply"]) for x, _ in out] == [("B-1", 2), ("A-1", 9), ("B-1", 3), ("B-1", 1), ("B-1", 0)]
         assert [live for _, live in out] == [False, True, False, False, False] and not q.pending
     asyncio.run(go())
-
-
-def test_stronger_players_move():
-    s = toby_summary(parse_block(BLOCK), white_to_move=True, fcfg=FEATURES)
-    s["level"] = {"own": 1800, "strong": 2000,
-                  "distOwn": [{"uci": "e2e4", "p": 0.60}, {"uci": "d2d4", "p": 0.30}],
-                  "distStrong": [{"uci": "e2e4", "p": 0.45}, {"uci": "d2d4", "p": 0.45}]}
-    mark_stronger(s, FEATURES["stronger_gain"])
-    assert [m["uci"] for m in s["moves"] if m.get("stronger")] == ["d2d4"]
-    s["level"]["distStrong"][1]["p"] = 0.33  # +0.03 only: not clearly more often
-    mark_stronger(s, FEATURES["stronger_gain"])
-    assert not any(m.get("stronger") for m in s["moves"])
 
 
 @pytest.mark.parametrize("w,b,group,expected", [
@@ -387,7 +496,7 @@ def test_settings_map_onto_the_internal_configuration():
     assert cfg["server"]["domain"] == "live.example.org" and cfg["server"]["trust_proxy"] is True
     assert cfg["server"]["embedded_in"] == ["https://example.org", "https://www.example.org"]
     assert cfg["llm"]["enabled"] is True and cfg["llm"]["daily_cap_usd"] == 5 and cfg["llm"]["explain_daily_cap_usd"] == 5
-    assert cfg["stockfish"]["nodes"] == 1000000 and cfg["stockfish"]["multipv"] == 5
+    assert cfg["stockfish"]["nodes"] == 1000000 and cfg["stockfish"]["multipv"] == 3
 
 
 @pytest.mark.parametrize("text,message", [
@@ -464,7 +573,6 @@ def test_demo_settings_need_no_broadcast(tmp_path):
     s.write_text(f'[demo]\nenabled = "on"\ngames = "{games.name}"\n', encoding="utf-8")
     cfg = config_mod.load(str(s))
     assert cfg["demo"]["enabled"] and cfg["demo"]["games"] == str(games.resolve())
-    assert cfg["stockfish"]["check_engines"] == 1
     games.unlink()
     with pytest.raises(config_mod.SettingsError, match="demo games are missing"):
         config_mod.load(str(s))
@@ -540,7 +648,7 @@ def test_demo_without_pack_analyses_live(tmp_path):
 def test_demo_tappable_moves_match_the_board():
     from humanboard.demo import tappable
     a = {"toby": {"moves": [{"uci": "e2e4", "p": 0.5}, {"uci": "d2d4", "p": 0.3}, {"uci": "c2c4", "p": 0.1},
-                            {"uci": "g1f3", "p": 0.05}, {"uci": "b2b3", "p": 0.01, "stronger": True}]},
+                            {"uci": "g1f3", "p": 0.05}, {"uci": "b2b3", "p": 0.01, "mark": "very_good"}]},
          "sf": {"best": "d2d4", "lines": [{"uci": "d2d4", "wp": 0.55}, {"uci": "g1f3", "wp": 0.54},
                                           {"uci": "a2a3", "wp": 0.40}]}}
     assert tappable(a, 0, FEATURES) == ["e2e4", "d2d4", "c2c4", "b2b3", "g1f3"]

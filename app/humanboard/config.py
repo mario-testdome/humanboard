@@ -11,6 +11,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from . import hardware
+
 WEB = Path(__file__).resolve().parent.parent / "web"
 
 DEFAULTS = {
@@ -26,20 +28,25 @@ DEFAULTS = {
     "server": {"host": "127.0.0.1", "port": 8080, "trust_proxy": False, "domain": "", "embedded_in": []},
     "lichess": {"base_url": "https://lichess.org", "user_agent": "humanboard/0.2"},
     "time_control": {"base": 5400, "increment": 30},
-    "cores": None,  # physical cores; None = detect
-    # multipv: lines searched (moves almost as good as the best one are shown too); nodes for all lines together.
-    # Searches are limited by nodes (one thread, empty hash), so a position always gets the same result;
-    # movetime_ms is only a safety cap for an overloaded machine
-    "stockfish": {"path": "/opt/toby/Toby/stockfish/stockfish", "nodes": 800000, "movetime_ms": 10000,
-                  "hash_mb": 64, "instances": None, "multipv": 5,
-                  # likely human moves get a search of their own with this many nodes (features.sf_check_min_p)
-                  "check_nodes": 600000,
+    "cores": None,  # physical cores; None = detect (hardware.py splits them between Stockfish and Toby)
+    # multipv: lines searched (moves almost as good as the best one are shown too); nodes for all lines together
+    # (about 1M per line). Searches are limited by nodes (one thread, empty hash), so a position always gets the
+    # same result; movetime_ms is only a safety cap for an overloaded machine
+    "stockfish": {"path": "/opt/toby/Toby/stockfish/stockfish", "nodes": 3000000, "movetime_ms": 10000,
+                  # instances: None = from the machine (hardware.plan)
+                  "hash_mb": 64, "instances": None, "multipv": 3,
+                  # a checked move that is not among those lines gets a search of its own with this many nodes
+                  # (features.check_set)
+                  "check_nodes": 1000000,
                   # the threat search for the AI coach: the position with the side to move passing (null move)
-                  "threat_nodes": 300000,
-                  # Stockfish processes per Toby worker for those checks (run side by side)
-                  "check_engines": 2},
-    "toby": {"path": "/opt/toby/Toby/toby", "processes": None, "threads": 3, "timeout_s": 30,
-             "stronger_gap": 200,  # AI coach compares with a player rated this much higher (0 = off)
+                  "threat_nodes": 300000},
+    # path: "auto" = the package (full / light / auto: Full with an NVIDIA GPU, else Light) where hardware.TOBY_PATHS
+    # finds it (Toby Full can use an NVIDIA GPU, Toby Light only the CPU); device: auto / cpu / gpu; processes,
+    # threads: None = from the machine (hardware.plan); calibrate: measure this machine's speeds at start (~1 min)
+    # to size the workers and the timers
+    "toby": {"path": "auto", "package": "auto", "device": "auto", "processes": None, "threads": None, "timeout_s": 30,
+             "calibrate": True,
+             "stronger_gap": 200,  # the AI coach (on request) compares with a player rated this much higher (0 = off)
              # recalculate the current position when the player to move has used this much clock since the last
              # calculation: at least reclock_min_s seconds and reclock_share of the clock they had then
              "reclock_min_s": 120, "reclock_share": 0.10},
@@ -47,24 +54,28 @@ DEFAULTS = {
     # optionally per group, e.g. {"A": 1900}
     "rating": {"unrated": 1400, "unrated_by_group": {}},
     "features": {
-        # marks ?! ? ?? of moves (arrows and played moves): practical expected score given away against the best
-        # sure option the mover had (features.grade); none for a move within near_best_cp centipawns of the
-        # engine's best move
-        "marks": [0.05, 0.10, 0.15], "near_best_cp": 30,
-        # moves with p >= sf_check_min_p get their own Stockfish search; where its cost (win% given away) and Toby's
-        # (expected score given away) differ by >= reeval_gap, Toby computes the position after the move and the
-        # move is valued from that (at most reeval_max moves per position)
-        "sf_check_min_p": 0.05, "reeval_gap": 0.08, "reeval_max": 2,
-        # "!" for an unmarked move at least find_gain better than what players of this rating score in the
-        # position on average, chosen by under find_max_prob of them, and played from half-move find_min_ply on
-        # (16 = from move 9: no "!" in the opening)
-        "find_gain": 0.03, "find_max_prob": 0.15, "find_min_ply": 16,
-        # "↑" on a move players stronger by toby.stronger_gap choose at least this much more often (and 1.5 times)
-        "stronger_gain": 0.05,
+        # marks of moves (arrows and played moves) from Toby's practical values (features.grade): ?! ? ?? for a move
+        # giving away at least these shares of the expected score against the best option B; ! and !! for a move
+        # within marks[0] of B that scores at least praise[0] / praise[1] more than the position's average (players
+        # of this rating), from half-move praise_min_ply on
+        "marks": [0.05, 0.10, 0.15], "praise": [0.05, 0.10], "praise_min_ply": 12,
+        # arrows: the likeliest moves with p >= arrow_min_p, at most this many (plus ! and !! moves)
+        "arrows": 3, "arrow_min_p": 0.02,
         # engine moves shown besides the best: within this much win% of it (Lichess curve), at most this many
         "engine_close_wp": 0.03, "engine_max": 3,
         "minefield_glow": 0.25, "max_moves_sent": 8},
     "backfill": True,
+    # The time budget from a move to everything on the viewer's screen (Toby's first answer, the engine, the marks,
+    # an AI text asked for at once): total_s at the 90th percentile, margin_s of it for the stream. The marks must be
+    # out by marks_s = total_s - ai_p90_s - margin_s (AI coach latency measured on the 664 demo texts, 8. 12. 2026:
+    # median 2.9 s, p90 5.1 s), so Toby's deepened answer is awaited for deep_wait_s = marks_s - p90 of the first
+    # answer (clamped to deep_wait_min_s..deep_wait_max_s), and when live positions wait in the queue longer than
+    # backlog_s = marks_s - p90 of the first answer - p90 of the deepening, Toby answers with its first block only
+    # until the queue is short again. The p90s are measured at start (hardware.calibrate; numbers below: this
+    # machine, Ryzen 9 5950X + RTX 4060, 9. 12. 2026, 4 Toby processes: first answer p90 0.6 s, deepening p90 1.8 s
+    # more -> marks_s 4.4, deep_wait_s 3.8, backlog_s 2.0). Values set here win over the measured ones.
+    "timing": {"total_s": 10.0, "ai_p90_s": 5.1, "margin_s": 0.5, "deep_wait_s": None, "backlog_s": None,
+               "deep_wait_min_s": 0.5, "deep_wait_max_s": 5.0, "first_p90_s": 0.6, "deep_p90_s": 1.8},
     "llm": {"enabled": False, "model": "gpt-6.2-sol", "url": "https://api.openai.com/v1/chat/completions",
             "daily_cap_usd": 20, "explain_daily_cap_usd": 5, "usd_per_m_input": 2.0, "usd_per_m_output": 10.0,
             "workers": 6, "timeout_s": 20, "reasoning_effort": "medium", "max_tokens": 1500, "auto": False},
@@ -291,26 +302,7 @@ def read_file(path):
     return from_settings(doc)
 
 
-def physical_cores() -> int:
-    """Number of physical cores (Linux /proc/cpuinfo); falls back to logical CPUs / 2."""
-    try:
-        pairs = set()
-        phys = core = None
-        with open("/proc/cpuinfo") as f:
-            for line in f:
-                if line.startswith("physical id"):
-                    phys = line.split(":")[1].strip()
-                elif line.startswith("core id"):
-                    core = line.split(":")[1].strip()
-                elif not line.strip():
-                    if core is not None:
-                        pairs.add((phys, core))
-                    phys = core = None
-        if pairs:
-            return len(pairs)
-    except OSError:
-        pass
-    return max(1, (os.cpu_count() or 2) // 2)
+physical_cores = hardware.physical_cores  # kept for older imports
 
 
 def languages():
@@ -333,19 +325,17 @@ def load(path: str, need_source=True) -> dict:
         if need_source and not Path(demo["games"]).exists():
             raise SettingsError(f"Demo mode is on, but the demo games are missing ({demo['games']}). Check games "
                                 "under [demo], or turn the demo off.")
-        # a demo computes little (viewers' own lines, coach data): one engine for the checks saves memory
-        if "check_engines" not in (raw.get("stockfish") or {}):
-            cfg["stockfish"]["check_engines"] = 1
+
     elif need_source and not cfg["broadcasts"]:
         raise SettingsError("No Lichess broadcast is set: add the links under [broadcasts] "
                             '(or turn on the demo: [demo] enabled = "on").')
-    cores = cfg["cores"] or physical_cores()
-    # Design rule (measured 8. 12. 2026: a position costs our Stockfish ~1.3 core-seconds and the Toby stage ~12, of
-    # which Toby itself ~9 and the checks of likely moves ~1.6): S = ceil(C / 8) single-thread Stockfish instances,
-    # N = (C - S) // 3 Toby processes, each with check_engines single-thread Stockfish for its checks.
-    s = cfg["stockfish"]["instances"] or math.ceil(cores / 8)
-    n = cfg["toby"]["processes"] or max(1, (cores - s) // 3)
-    cfg["_derived"] = {"cores": cores, "stockfish_instances": s, "toby_processes": n}
+    if cfg["toby"]["path"] in (None, "", "auto"):
+        cfg["toby"]["path"] = hardware.find_toby(cfg["toby"]["package"], cfg["toby"]["device"])
+    try:
+        cfg["_derived"] = hardware.plan(cfg)
+    except ValueError as e:
+        raise SettingsError(str(e))
+    cfg["_derived"].update(hardware.timers(cfg))
     cfg["_path"] = str(Path(path).resolve())
     names, llm = languages()
     ev = cfg["event"]

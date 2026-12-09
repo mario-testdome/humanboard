@@ -218,12 +218,13 @@ def icons(texts, allowed):
 
 
 def played_mark(g, p):
-    """The mark (blunder, mistake, inaccuracy, find or None) of the move played at ply p, graded by features.grade."""
+    """The mark (blunder, mistake, inaccuracy, very_good, excellent or None) of the move played at ply p, graded by
+    features.grade."""
     t = (g.analysis.get(p) or {}).get("toby") or {}
     pl = t.get("played")
     if not pl or p >= len(g.moves) or pl.get("uci") != g.moves[p]:
         return None
-    return pl.get("mark") or ("find" if pl.get("find") else None)
+    return pl.get("mark")
 
 
 def moment(g, ply, a):
@@ -263,9 +264,12 @@ def moment(g, ply, a):
         return True, f"Blunder: {last} by {side(ply - 1)}.{swing}{cost}"
     if mark == "mistake":
         return True, f"Mistake: {last} by {side(ply - 1)}.{swing}{cost}"
-    if mark == "find":
-        return True, (f"Great find: {last} is a rare move that clearly improves {side(ply - 1)}'s practical "
-                      f"chances.{swing}")
+    if mark == "excellent":
+        return True, (f"Excellent move: {last} by {side(ply - 1)} keeps the best practical chances and scores far "
+                      f"better than players of this rating usually do here.{swing}")
+    if mark == "very_good":
+        return True, (f"Very good move: {last} by {side(ply - 1)} keeps the best practical chances and scores "
+                      f"clearly better than players of this rating usually do here.{swing}")
     prev = (g.analysis.get(ply - 1) or {}).get("toby")
     if prev and prev.get("wdl"):
         es = lambda w: w[0] + w[1] / 2 if (ply - 1) % 2 == 0 else w[2] + w[1] / 2
@@ -648,8 +652,6 @@ class Describer:
                 s += f"; practical chances after it White {pct(m['wdl'][0])} / draw {pct(m['wdl'][1])} / Black {pct(m['wdl'][2])}"
             if m.get("cls"):
                 s += f"; model verdict: {m['cls']}" + (f" ({m['mark']})" if m.get("mark") else "")
-            if m.get("stronger"):
-                s += "; stronger players choose it clearly more often"
             lines.append(s + move_quality_text(m) + ".")
         else:
             lines.append("Players at this level rarely choose it (under 2%).")

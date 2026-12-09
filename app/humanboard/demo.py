@@ -87,7 +87,7 @@ class ReplayGame:
 
     def stored(self, ply):
         a = self.store.get(ply)
-        return bool(a and a.get("fen") == self.fens[ply] and a.get("sf") and a.get("toby"))
+        return bool(a and a.get("fen") == self.fens[ply] and a.get("sf") and (a.get("toby") or {}).get("final", True))
 
     @property
     def length(self):
@@ -181,7 +181,7 @@ class DemoPlayer:
         prev, rg.cur = rg.cur, ply
         # positions analysed live (no pack) join the store, then the game gets the store's analysis before ply
         for p, a in g.analysis.items():
-            if p not in rg.store and a.get("fen") == rg.fens[p] and a.get("sf") and a.get("toby"):
+            if p not in rg.store and a.get("fen") == rg.fens[p] and a.get("sf") and (a.get("toby") or {}).get("final", True):
                 rg.store[p] = a
         g.analysis = {p: rg.store[p] for p in range(ply) if rg.stored(p)}
         g.move_at = time.time() if g.result == "*" else None
@@ -256,19 +256,17 @@ async def build_async(cfg, games_path, out_path):
 
     cfg = dict(cfg, backfill=False, llm=dict(cfg["llm"], auto=False))
     t = Tournament(cfg)
+    from .hardware import size
+    await size(cfg)
     p = Pipeline(cfg, t, publish)
     p.llm = _NoLLM()
     done = {}
-    refute = p._refute
 
-    async def refute_and_signal(sf, g, ply, job, a):  # the last step of a live position in the Toby worker
-        try:
-            await refute(sf, g, ply, job, a)
-        finally:
-            ev = done.get((g.key, ply))
-            if ev:
-                ev.set()
-    p._refute = refute_and_signal
+    def signal(g, ply):  # a position's analysis is complete (Pipeline._maybe_done)
+        ev = done.get((g.key, ply))
+        if ev:
+            ev.set()
+    p.on_done = signal
     workers = p.start()
     games = read_games(games_path)
     t0 = time.time()
@@ -317,7 +315,7 @@ async def build_async(cfg, games_path, out_path):
     for (group, text), (rg, g) in zip(games, results):
         an = {}
         for ply, a in sorted(g.analysis.items()):
-            if a.get("fen") == rg.fens[ply] and a.get("sf") and a.get("toby"):
+            if a.get("fen") == rg.fens[ply] and a.get("sf") and (a.get("toby") or {}).get("final", True):
                 an[str(ply)] = {k: v for k, v in a.items() if not k.startswith("llm") and k != "explain"}
         pack["games"].append({"group": group, "pgn": text.strip(), "analysis": an})
     with gzip.open(out_path, "wt", encoding="utf-8", compresslevel=9) as f:
@@ -329,13 +327,12 @@ async def build_async(cfg, games_path, out_path):
 
 def tappable(a, ply, fcfg):
     """The moves a viewer can tap on the board in this position (as app.js boardShapes / engineMoves draw them):
-    Toby's likeliest moves (p >= 2 %, at most 3) and the "↑" move, the engine's best move and those within
-    engine_close_wp of it (at most engine_max, likeliest for humans first)."""
+    Toby's likeliest moves (p >= arrow_min_p, at most arrows) and the ! and !! moves, the engine's best move and
+    those within engine_close_wp of it (at most engine_max, likeliest for humans first)."""
+    from .features import PRAISE
     t, sf = a.get("toby") or {"moves": []}, a.get("sf") or {}
-    out = [m["uci"] for m in t["moves"] if m["p"] >= 0.02][:3]
-    up = next((m["uci"] for m in t["moves"] if m.get("stronger")), None)
-    if up and up not in out:
-        out.append(up)
+    out = [m["uci"] for m in t["moves"] if m["p"] >= fcfg["arrow_min_p"]][: fcfg["arrows"]]
+    out += [m["uci"] for m in t["moves"] if m.get("mark") in PRAISE and m["uci"] not in out]
     lines = sf.get("lines") or ([{"uci": sf["best"], "wp": sf.get("wp")}] if sf.get("best") else [])
     if lines:
         white = ply % 2 == 0

@@ -20,6 +20,8 @@ log = logging.getLogger("humanboard")
 
 
 async def main_async(cfg):
+    from .hardware import size
+    await size(cfg)
     tournament = Tournament(cfg)
     hub = Hub(tournament)
     pipeline = Pipeline(cfg, tournament, hub.publish)
