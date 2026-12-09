@@ -25,6 +25,8 @@
   "prev": "Previous move",
   "next": "Next move",
   "flip": "Flip board",
+  "computer": "Computer",
+  "computerTitle": "Show the engine (Stockfish): its moves on the board, its tick on the bar and its score",
   "liveBtn": "Live",
   "end": "End",
   "gameNotFound": "Game not found.",

@@ -9,6 +9,14 @@ import { parseUci, parseSquare } from "./vendor/chessops/util.js";
 // viewer's preferences (keys hb.*)
 const pref = (k) => localStorage.getItem("hb." + k);
 const setPref = (k, v) => localStorage.setItem("hb." + k, v);
+// "Computer" switch under the board: engine (Stockfish) marks in the board view, off by default; storage may be
+// unavailable (private mode, blocked iframe storage), then it simply stays off
+function loadComputer() {
+  try { return localStorage.getItem("hb.computer") === "1"; } catch (e) { return false; }
+}
+function saveComputer(on) {
+  try { localStorage.setItem("hb.computer", on ? "1" : "0"); } catch (e) { /* not kept: off after a reload */ }
+}
 
 const $ = (id) => document.getElementById(id);
 const G = {
@@ -33,6 +41,7 @@ const G = {
   explain: {},        // "fen|uci" -> {text} / {note} / {pending}: AI explanations of tapped moves
   flipped: false,
   arrows: true,       // arrows are always shown (the on/off switch was removed)
+  computer: loadComputer(),  // engine arrows, eval tick, eval number, blue best move in "by rating" (board view only)
 };
 
 /* ---------- languages ---------- */
@@ -553,7 +562,7 @@ function boardShapes(a, lastUci, tag) {
     const up = all.find((m) => m.stronger);
     if (up && !shown.includes(up)) shown.push(up);
     const engAll = engineMoves(a);
-    let eng = engAll;
+    let eng = G.computer ? engAll : [];  // Computer off: no engine lines (nor their tap targets)
     // a move focused in the "by rating" graph: only its arrow (grey if Toby does not list it here)
     const focus = G.tab === "rating" && BYR.fen === G.curFen && BYR.focus;
     if (focus) {
@@ -732,8 +741,8 @@ function drawBar(a) {
   $("bar-draw").style.height = (d * 100).toFixed(1) + "%";
   $("bar-black").style.height = (l * 100).toFixed(1) + "%";
   const mark = $("bar-sf");
-  mark.style.display = s ? "" : "none";
-  if (s) {
+  mark.style.display = s && G.computer ? "" : "none";
+  if (s && G.computer) {
     // the bar's white part ends at W; compare engine win probability with W + D/2 (expected score)
     const y = G.flipped ? s.wp : 1 - s.wp;
     mark.style.top = `calc(${(y * 100).toFixed(1)}% - 1.5px)`;
@@ -886,7 +895,7 @@ function onPanelClick(e) {
 const BYR_SHADES = { "#15781B": ["#5cb85c", "#0b4f10"], "#e68f00": ["#b36b00", "#f2b84b"], "#c0392b": ["#e57373", "#7d1f16"], "#8a8a8a": ["#bbbbbb", "#555555"], "#3b6fd6": ["#7da2ea", "#1d3f8a"] };
 function byrColour(uci) {
   const a = G.curA, sf = a && a.sf;
-  if (sf && sf.best === uci) return "#3b6fd6";
+  if (G.computer && sf && sf.best === uci) return "#3b6fd6";
   const m = a && a.toby && a.toby.moves.find((x) => x.uci === uci);
   return m && m.cls === "mistake" ? "#c0392b" : m && m.cls === "dubious" ? "#e68f00" : m && m.cls === "good" ? "#15781B" : "#8a8a8a";
 }
@@ -1165,6 +1174,14 @@ function bind() {
     if (m && G.vari) { G.vari.idx = +m.dataset.i; scheduleRender(); }
   });
   $("flip").addEventListener("click", () => { G.flipped = !G.flipped; scheduleRender(); });
+  const comp = $("computer");
+  const showComputer = () => { comp.checked = G.computer; $("game").classList.toggle("nocomp", !G.computer); };
+  showComputer();
+  comp.addEventListener("change", () => {
+    G.computer = comp.checked; saveComputer(G.computer); showComputer();
+    $("bubble").classList.add("hidden");  // a bubble of an engine line that is no longer drawn
+    scheduleRender();
+  });
   $("moves").addEventListener("click", (e) => { const m = e.target.closest(".m"); if (m) setView(+m.dataset.p); });
   $("bar").addEventListener("click", barBubble);
   $("chances").addEventListener("click", (e) => { e.stopPropagation(); barBubble(); });

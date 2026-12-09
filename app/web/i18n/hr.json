@@ -25,6 +25,8 @@
   "prev": "Prethodni potez",
   "next": "Sljedeći potez",
   "flip": "Okreni ploču",
+  "computer": "Računalo",
+  "computerTitle": "Prikaži motor (Stockfish): njegove poteze na ploči, oznaku na traci i ocjenu",
   "liveBtn": "Uživo",
   "end": "Kraj",
   "gameNotFound": "Partija nije pronađena.",
