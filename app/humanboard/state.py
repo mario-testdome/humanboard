@@ -7,6 +7,8 @@ import time
 import chess
 import chess.pgn
 
+from . import constants as C
+
 log = logging.getLogger("state")
 
 
@@ -48,7 +50,7 @@ class Game:
         self.sans = []
         self.clocks = []     # seconds on the mover's clock after each ply (None if unknown)
         self.fens = [chess.STARTING_FEN]  # fens[p] = full FEN before ply p (after p half-moves)
-        self.analysis = {}   # ply -> {"fen": ..., "sf": ..., "toby": ..., "llm": ...}
+        self.analysis = {}   # ply -> {"fen": ..., "toby": ..., "ai": ..., "llm": ...}
         self.rev = 0         # bumped on every change of moves / meta
         self.aver = 0        # bumped on every published analysis result (cache key of the full game JSON)
         self.move_at = None  # server time the last move arrived live (None: loaded in bulk, unknown)
@@ -92,19 +94,13 @@ class Game:
         }
 
     def summary(self):
-        """Overview row: meta plus latest engine eval and practical chances."""
+        """Overview row: meta plus the latest practical chances."""
         d = self.meta()
-        d["eval"] = None
         d["chances"] = None
         for p in range(self.ply, -1, -1):
-            a = self.analysis.get(p)
-            if not a:
-                continue
-            if d["eval"] is None and a.get("sf"):
-                d["eval"] = {"ply": p, "wp": a["sf"]["wp"], "cp": a["sf"]["cp"], "mate": a["sf"]["mate"]}
-            if d["chances"] is None and a.get("toby"):
-                d["chances"] = {"ply": p, "wdl": a["toby"]["wdl"]}
-            if d["eval"] is not None and d["chances"] is not None:
+            w = ((self.analysis.get(p) or {}).get("toby") or {}).get("wdl")
+            if w:
+                d["chances"] = {"ply": p, "wdl": w}
                 break
         return d
 
@@ -190,7 +186,6 @@ class Tournament:
                 a.pop("toby", None)
                 for k in [k for k in a if k.startswith("llm")]:
                     a.pop(k)
-                a.pop("explain", None)
         base, inc = parse_tc(h.get("TimeControl"), self.cfg["time_control"])
         if (base, inc) != (g.base, g.inc):
             g.base, g.inc, changed = base, inc, True
@@ -227,8 +222,7 @@ class Tournament:
 
     def overview(self):
         games = sorted(self.games.values(), key=lambda g: (g.group, g.board))
-        f = self.cfg["features"]
         ev = self.cfg["event"]
         return {"serverTime": time.time(), "games": [g.summary() for g in games], "broadcasts": list(self.broadcasts.values()),
-                "cfg": {"groupLabel": ev["group_label"], "sourceUrl": ev["source_url"], "glow": f["minefield_glow"],
-                        "engineClose": f["engine_close_wp"], "engineMax": f["engine_max"], "langs": self.cfg["_langs"]}}
+                "cfg": {"groupLabel": ev["group_label"], "sourceUrl": ev["source_url"], "glow": C.MINEFIELD_GLOW,
+                        "arrows": C.ARROWS, "arrowMinP": C.ARROW_MIN_P, "langs": self.cfg["_langs"]}}

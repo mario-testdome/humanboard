@@ -1,12 +1,13 @@
 # The app (developer notes)
 
-One program: it follows Lichess broadcasts, analyses every position with Stockfish and Toby 2, writes AI coach
-texts on request, and serves the widget plus one SSE stream. How it works: [../docs/architecture.md](../docs/architecture.md).
+One program: it follows Lichess broadcasts, analyses every position with Toby 2, writes AI coach texts on request
+(with a few Stockfish searches each), and serves the widget plus one SSE stream. How it works: [../docs/architecture.md](../docs/architecture.md).
 Settings: [../docs/configuration.md](../docs/configuration.md).
 
 ## Run locally
 
-Linux or WSL2 (Ubuntu 24.04; Python 3.11+), Toby in `/opt/toby` (`sudo bash tools/setup_toby.sh` downloads it).
+Linux or WSL2 (Ubuntu 24.04; Python 3.11+), Toby Light in `/opt/toby` (`sudo bash tools/setup_toby.sh` downloads it),
+or Toby Full in `/opt/toby-full` or `~/toby-full` for an NVIDIA GPU.
 
 ```
 bash tools/setup.sh --dev        # .venv with aiohttp + python-chess (requirements.lock), plus pytest
@@ -18,7 +19,7 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 - **Monitoring.** Status, queue sizes and latencies: `/api/status`. Log: `logs/humanboard.log`.
 - **Python environment.** `run.sh` uses `.venv`, or the environment in `$HUMANBOARD_VENV`.
 - **Testing without a tournament.** Any ongoing Lichess broadcast works for testing. A finished one works too: its
-  games load at once and are analysed as backfill. Or run the demo: copy `settings-demo.example.toml` to
+  games load at once and every position is analysed. Or run the demo: copy `settings-demo.example.toml` to
   `settings-demo.toml` (kept out of git like `settings.toml`) and run `bash run.sh settings-demo.toml`.
 
 ## Tests
@@ -28,31 +29,36 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 ```
 
 `tests/test_core.py` covers:
-- Toby output parsing, move classes and marks against the best option, "!" and "↑";
-- move re-evaluation when Stockfish and Toby disagree, and the played move valued from the position after it;
+- Toby output parsing, marks against the best option, the played move, the first and the deepened block;
+- the queue order and ranks, recalculation on the clock, the hardware plan;
+- "moves by rating" and the AI coach's Stockfish searches, the coach endpoint;
 - ratings, time controls, corrections and rating changes;
-- the queue levels;
 - the SSE hub sending each client only what it shows;
-- demo mode: PGN replay, the pack, delayed results, the wizard's demo settings.
+- settings, the wizard, demo mode (replay, the version 2 pack, converting a version 1 pack).
+
+`tests/test_facts.py` covers the facts for the AI coach (no engine numbers, roles, lines, threats).
+`python -m pyflakes humanboard tools tests` is the lint.
 
 ## Code
 
 | File | Role |
 |---|---|
 | `humanboard/__main__.py` | Entry point: config, logging, starting the workers, the server and one follower per broadcast |
-| `humanboard/config.py` | `settings.toml` mapped onto the internal settings and their defaults, process counts from the core count, interface languages |
+| `humanboard/config.py` | `settings.toml` (organizer settings only) with their defaults, interface languages |
+| `humanboard/constants.py` | Every internal value (thresholds, nodes, timeouts, prices, demo timing) |
+| `humanboard/hardware.py` | Toby Full or Light, GPU, and the number of processes for the machine |
 | `humanboard/check.py` | `--check`: settings, engines, broadcast links, AI key |
 | `humanboard/ingest.py` | Lichess round discovery, PGN stream, reconnects, round switching, think times for running clocks |
 | `humanboard/state.py` | Games, full FEN per ply, ratings, time controls, corrections, the overview sent to new viewers |
-| `humanboard/pipeline.py` | `JobQueue` (view / shown / watched / back), Stockfish and Toby workers, Stockfish checks and Toby re-evaluation of likely moves, recalculation on the clock (one timer per game), reuse of searches already done, viewer requests |
-| `humanboard/engines.py` | Stockfish (python-chess) and Toby (own UCI loop: clocked `go infinite`, first final block, `toby level ... dist`) |
-| `humanboard/features.py` | Move classes and marks on the practical-chances scale (against the best option), the played move, chance of a mistake, re-evaluation, "↑" |
-| `humanboard/demo.py` | Demo mode: games replayed in a loop with analysis from a pack; `build` and `ai` commands that make the pack |
-| `humanboard/llm.py` | Facts for the language model (no player names), coach texts and explanations, cost caps |
-| `humanboard/coachfacts.py` | The facts for the AI coach in the order a strong player thinks: last move, position, the opponent's threat (null-move search), options with best replies and how their lines end, practical chances |
+| `humanboard/pipeline.py` | `JobQueue` (rank computed when a worker takes a job), Toby workers, grading of played moves, recalculation on the clock (checked every 30 s), "moves by rating" curves, the AI coach's Stockfish searches |
+| `humanboard/engines.py` | Toby (own UCI loop: clocked `go infinite`, first and deepened block, `toby level ... dist`) and Stockfish (python-chess) |
+| `humanboard/features.py` | Marks on the practical-chances scale (against the best option), the played move, chance of a mistake, the first block's view |
+| `humanboard/demo.py` | Demo mode: games replayed in a loop with analysis from a pack; `build`, `convert` and `ai` commands that make the pack |
+| `humanboard/facts.py` | The facts for the AI coach in words, no engine numbers (no player names): story, last move, position, threat, options with their roles, practical chances, the moment and icon |
+| `humanboard/llm.py` | The call to the model (Responses or Chat Completions), every language in one JSON answer, daily cost cap |
 | `humanboard/server.py` | Page, JSON endpoints, per-viewer SSE (`/events` + `/api/sub`), cached gzip game data |
 | `web/` | Widget: `index.html`, `app.js`, `style.css`, `i18n/*.json`; chessground + chessops in `web/vendor` |
-| `prompts/` | AI coach prompts (`common.txt` shared; `system.txt`, `explain.txt`, `position.txt`) |
+| `prompts/` | AI coach prompts (`common.txt` shared, `system.txt` the coach text) |
 | `tests/` | Unit tests |
 
 ## Tools
@@ -63,9 +69,8 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 | `tools/setup.sh [--dev]` | Create or update `.venv` from `requirements.lock` |
 | `python3 tools/wizard.py --example` | Regenerate `settings.example.toml` after changing the wizard's file layout |
 | `tools/setup_toby.sh [zip] [sha256] [dir]` | Install Toby (unmodified) to `/opt/toby`: downloaded from its site and checked against its manifest unless a zip is given (`tools/get_toby.py`; `TOBY_SITE` sets a mirror); checks that it answers |
-| `python -m humanboard.demo build` / `ai [--limit-usd N] [--explanations]` | Make the demo pack (`demo/<games>.pack.json.gz`): analysis and graphs, then AI coach texts; see the architecture doc |
-| `tools/llm_try.py [n_games] [effort ...]` | Try prompt changes on the running server's current positions |
-| `tools/facts_ab.py [--call]` | Compare coach texts with the earlier plain facts and the current ones on 20 demo positions (`ab/facts_ab.md`) |
+| `python -m humanboard.demo build` / `convert` / `ai [--limit-usd N] [--redo]` | Make the demo pack (`demo/<games>.v2.pack.json.gz`): Toby's analysis and graphs, then AI coach texts; see the architecture doc |
+| `tools/llm_try.py [--n 20] [--model M] [--out file]` | The AI coach on demo positions, without a server: texts, times, cost (costs money, `--limit-usd`, default 0.20) |
 | `tools/fetch_vendor.sh`, `tools/copy_vendor.sh` | Refresh chessground and chessops in `web/vendor` (pinned versions, from npm tarballs) |
 
 **Updating dependencies.**
@@ -79,7 +84,7 @@ bash run.sh                          # or: bash run.sh other-settings.toml
   - Toby is used unmodified: "Toby © Yosha Iglesias, toby.tribychess.org" (AGPL v3). The credit stays in the page
     footer.
   - The widget includes GPL code (chessground, chessops), and the whole program is AGPL v3.
-- **Lichess.** Keep the User-Agent generic (`lichess.user_agent`) and respect 429 responses.
+- **Lichess.** Keep the User-Agent generic (`constants.USER_AGENT`) and respect 429 responses.
 - **Secrets.** `secrets.env`, `settings.toml` and other `settings-*.toml` files are local; never commit them (only
   the `*.example.toml` files are in git).
 - **Docker.** `../Dockerfile` has two targets, `tournament` and `demo` (`../compose.yaml`, `../compose.demo.yaml`).

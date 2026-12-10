@@ -9,20 +9,12 @@ import { parseUci, parseSquare } from "./vendor/chessops/util.js";
 // viewer's preferences (keys hb.*)
 const pref = (k) => localStorage.getItem("hb." + k);
 const setPref = (k, v) => localStorage.setItem("hb." + k, v);
-// "Computer" switch under the board: engine (Stockfish) marks in the board view, off by default; storage may be
-// unavailable (private mode, blocked iframe storage), then it simply stays off
-function loadComputer() {
-  try { return localStorage.getItem("hb.computer") === "1"; } catch (e) { return false; }
-}
-function saveComputer(on) {
-  try { localStorage.setItem("hb.computer", on ? "1" : "0"); } catch (e) { /* not kept: off after a reload */ }
-}
 
 const $ = (id) => document.getElementById(id);
 const G = {
-  games: {},          // key -> summary (meta + latest eval/chances)
+  games: {},          // key -> summary (meta + latest practical chances)
   full: {},           // key -> full game (moves, fens, analysis) for games the viewer opened
-  cfg: { glow: 0.25, engineClose: 0.03, engineMax: 3 },
+  cfg: { glow: 0.25 },
   broadcasts: [],
   group: pref("group") || null,
   followP: new Set(JSON.parse(pref("followP") || "[]")),  // followed players (FIDE id or name)
@@ -31,17 +23,14 @@ const G = {
   ctx: [],            // keys for the ‹ › game arrows (list the viewer came from)
   cur: null,          // open game key
   view: null,         // viewed ply; null = follow live
-  vari: null,         // the viewer's own line from a game position (see onUserMove)
+  vari: null,         // the viewer's own line from a game position (see onUserMove): no analysis
   skew: 0,            // server time minus browser time (s)
   clockRunning: false,
   tab: pref("tab") === "rating" ? "rating" : "coach",  // panel under the board
   coachNote: {},      // fen -> note while the AI coach text is not available
   coachReq: {},       // fen -> true while the AI coach text is requested
   loading: {},        // key -> events held while the game is being loaded
-  explain: {},        // "fen|uci" -> {text} / {note} / {pending}: AI explanations of tapped moves
   flipped: false,
-  arrows: true,       // arrows are always shown (the on/off switch was removed)
-  computer: loadComputer(),  // engine arrows, eval tick, eval number, blue best move in "by rating" (board view only)
 };
 
 /* ---------- languages ---------- */
@@ -71,7 +60,7 @@ async function loadLang(code) {
   G.T = code === "en" ? G.EN : await get(code);
   G.lang = code;
   document.documentElement.lang = code;
-  G.explain = {}; G.coachReq = {}; G.coachNote = {};
+  G.coachReq = {}; G.coachNote = {};
   for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = tx(el.dataset.i18n);
   for (const el of document.querySelectorAll("[data-i18n-html]")) el.innerHTML = tx(el.dataset.i18nHtml);
   for (const el of document.querySelectorAll("[data-i18n-ph]")) el.placeholder = tx(el.dataset.i18nPh);
@@ -82,8 +71,7 @@ async function loadLang(code) {
   $("langs").setAttribute("aria-label", tx("language"));
   scheduleRender();
 }
-const llmKey = () => (G.lang === "en" ? "llm" : "llm_" + G.lang);        // coach text of the position, per language
-const explKey = (uci) => (G.lang === "en" ? uci : uci + "|" + G.lang);  // stored explanations, per language
+const llmKey = () => (G.lang === "en" ? "llm" : "llm_" + G.lang);  // coach text of the position, per language
 
 /* ---------- helpers ---------- */
 // Replace innerHTML only when it changed, so taps on list rows are not lost to re-renders.
@@ -97,12 +85,6 @@ function fmtClock(s) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
 }
-function fmtEval(sf) {
-  if (!sf) return "";
-  if (sf.mate != null) return (sf.mate > 0 ? "#" : "#-") + Math.abs(sf.mate);
-  const v = sf.cp / 100;  // as on Lichess: pawns, one decimal
-  return (v > 0 ? "+" : "") + v.toFixed(1);
-}
 // Moves named in AI text in bold, for easier skimming: piece moves, captures, castling and numbered moves
 // (14.Na4, 14...d5). A bare pawn move such as "e4" stays plain: it cannot be told apart from a square name.
 const SAN_RE = /(^|[\s(“"'])((?:\d+\.(?:\.\.)?\s?(?:O-O(?:-O)?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8](?:=[QRBN])?|[a-h][1-8](?:=[QRBN])?)|O-O(?:-O)?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8](?:=[QRBN])?)[+#]?)(?=[\s,.;:!?)”"']|$)/g;
@@ -114,7 +96,7 @@ const ps = (san) => {
   return !p || p === PIECES ? san : String(san).replace(/[KQRBN]/g, (c) => p[PIECES.indexOf(c)] || c);
 };
 const sanBold = (html) => html.replace(SAN_RE, (_, pre, mv) => `${pre}<b class="san">${ps(mv)}</b>`);
-// AI text: the first sentence (the coach's headline, or the verdict of a tap) in bold, moves in bold everywhere
+// AI text: the first sentence (the coach's headline) in bold, moves in bold everywhere
 // ("3...a6" is not a sentence end: a full stop ends a sentence only before a space)
 function aiHtml(text) {
   const m = text.match(/^([\s\S]+?[.!?])\s+([\s\S]+)$/);
@@ -191,19 +173,29 @@ function gameKeysSorted() {
 /* ---------- move quality (arrows, tags) ---------- */
 // Mark of the move played from ply p (the move leading to ply p+1), on the scale of practical chances, computed by
 // the server (features.grade): ?! ? ?? by how much of the expected score the move gives away compared with the
-// best option the player had; ! for a move clearly better than what players of this rating usually manage here,
-// which few of them choose. Never from Stockfish.
-const MARK = { inaccuracy: "?!", mistake: "?", blunder: "??", find: "!" };
-const MARK_ICON = { blunder: "😱", mistake: "😬", find: "💡" };  // key moments only; an inaccuracy stays calm
-function playedTag(game, p) {
+// best option the player had; ! and !! for a move that keeps the chances and scores clearly more than what players
+// of this rating manage here on average. Never from Stockfish.
+const MARK = { inaccuracy: "?!", mistake: "?", blunder: "??", very_good: "!", excellent: "!!" };
+const MARK_ICON = { blunder: "😱", mistake: "😬", very_good: "💡", excellent: "💎" };  // key moments; an inaccuracy stays calm
+// One colour per mark everywhere (style.css --m-*): read once, for the SVG drawn on the board and in the graph.
+const MCOL = (() => {
+  const cs = getComputedStyle(document.documentElement), v = (k, d) => (cs.getPropertyValue(k) || "").trim() || d;
+  return { blunder: v("--m-blunder", "#d32f2f"), mistake: v("--m-mistake", "#ef6c00"), inaccuracy: v("--m-inaccuracy", "#f2b600"),
+    good: v("--m-good", "#6b7280"), very_good: v("--m-very-good", "#22ac38"), excellent: v("--m-excellent", "#14b8a6"),
+    first: v("--m-first", "#9aa5b1") };
+})();
+const markBadge = (mark) => (MARK[mark] ? `<i class="mk ${mark}">${MARK[mark]}</i>` : "");
+// the played move as Toby values it: once the next position is analysed, from Toby's chances there (toby.played);
+// until then from its value in Toby's list of moves from this position, if it is there
+function playedMove(game, p) {
   const a = game.analysis[p], mv = game.moves[p];
-  if (!a || !a.toby || !mv) return null;
-  // once the next position is analysed, the move is valued from Toby's chances there (toby.played); until then
-  // from its value in Toby's list of moves from this position, if it is there
+  if (!a || !a.toby || !mv || a.fen !== game.fens[p]) return null;
   const pl = a.toby.played;
-  const m = pl && pl.uci === mv.uci ? pl : a.toby.moves.find((x) => x.uci === mv.uci);
-  if (m && m.drop != null) return m.mark || (m.find ? "find" : null);
-  return null;
+  return pl && pl.uci === mv.uci ? pl : a.toby.moves.find((x) => x.uci === mv.uci) || null;
+}
+function playedTag(game, p) {
+  const m = playedMove(game, p);
+  return m && m.drop != null && MARK[m.mark] ? m.mark : null;
 }
 
 /* ---------- SSE ---------- */
@@ -269,7 +261,6 @@ function onGame(d) {
   const old = G.games[d.key] || {};
   const s = Object.assign({}, old, d);
   delete s.moves; delete s.fens; delete s.from;
-  if (old.eval && old.eval.ply > d.ply) s.eval = null;
   if (old.chances && old.chances.ply > d.ply) s.chances = null;
   G.games[d.key] = s;
   const f = d.moves && G.full[d.key];
@@ -290,23 +281,15 @@ function onGame(d) {
   scheduleRender();
 }
 
-function onRowAnalysis(d) {  // eval or chances of a game's current position, for its row in the list
+// practical chances of a game's latest analysed position, for its row in the list
+function rowChances(d) {
   const s = G.games[d.key];
-  if (!s) return;
-  if (d.stage === "sf" && (!s.eval || s.eval.ply <= d.ply)) s.eval = { ply: d.ply, ...d.data };
-  if (d.stage === "toby" && (!s.chances || s.chances.ply <= d.ply)) s.chances = { ply: d.ply, wdl: d.data.wdl };
-  scheduleRender();
+  if (s && d.stage === "toby" && d.data.wdl && (!s.chances || s.chances.ply <= d.ply)) s.chances = { ply: d.ply, wdl: d.data.wdl };
 }
+function onRowAnalysis(d) { rowChances(d); scheduleRender(); }
 function onAnalysis(d) {
   if (!G.full[d.key] && G.loading[d.key]) { G.loading[d.key].push(["analysis", d]); return; }
-  const s = G.games[d.key];
-  if (s && d.ply === s.ply && d.fen === s.fen) {
-    if (d.stage === "sf") s.eval = { ply: d.ply, wp: d.data.wp, cp: d.data.cp, mate: d.data.mate };
-    if (d.stage === "toby") s.chances = { ply: d.ply, wdl: d.data.wdl };
-  } else if (s) {
-    if (d.stage === "sf" && (!s.eval || s.eval.ply <= d.ply)) s.eval = { ply: d.ply, wp: d.data.wp, cp: d.data.cp, mate: d.data.mate };
-    if (d.stage === "toby" && (!s.chances || s.chances.ply <= d.ply)) s.chances = { ply: d.ply, wdl: d.data.wdl };
-  }
+  rowChances(d);
   const f = G.full[d.key];
   if (f && f.fens[d.ply] === d.fen) {
     const a = f.analysis[d.ply] && f.analysis[d.ply].fen === d.fen ? f.analysis[d.ply] : (f.analysis[d.ply] = { fen: d.fen });
@@ -364,11 +347,9 @@ function resultText(g) {
   return g.result && g.result !== "*" ? esc(g.result.replace("1/2", "½").replace("1/2", "½")) : `<span class="livetag">${esc(tx("live"))}</span>`;
 }
 function miniBar(g) {
-  const ch = g.chances, ev = g.eval;
-  if (!ch && !ev) return "";
-  const fill = ch ? ch.wdl[0] + ch.wdl[1] / 2 : ev.wp;
-  const sf = ev ? `<b style="left:calc(${(ev.wp * 100).toFixed(1)}% - 1px)"></b>` : "";
-  return `<div class="mini" title="${esc(tx("miniTitle"))}"><i style="width:${(fill * 100).toFixed(1)}%"></i>${sf}</div>`;
+  const ch = g.chances;
+  if (!ch) return "";
+  return `<div class="mini" title="${esc(tx("miniTitle"))}"><i style="width:${((ch.wdl[0] + ch.wdl[1] / 2) * 100).toFixed(1)}%"></i></div>`;
 }
 function rowHtml(g, showGroup, room) {
   return `<li data-k="${esc(g.key)}" class="${g.key === G.cur ? "sel" : ""}">
@@ -434,10 +415,9 @@ function renderGame() {
   const ply = curPly(f), fen = f.fens[ply];
   if (url) $("lichess").href = `${url}#${ply}`;  // Lichess opens the game at this move
   const v = G.vari && G.vari.base === ply ? G.vari : (G.vari = null);
-  const inLine = !!(v && v.idx);  // showing a position of the viewer's own line (analysed on request)
+  const inLine = !!(v && v.idx);  // showing a position of the viewer's own line: no analysis at all
   const node = inLine ? v.line[v.idx - 1] : null;
-  if (node && !node.a && !node.req && !node.over) requestLine(f, v, v.idx);
-  const a = inLine ? node.a || null : f.analysis[ply] && f.analysis[ply].fen === fen ? f.analysis[ply] : null;
+  const a = inLine ? null : f.analysis[ply] && f.analysis[ply].fen === fen ? f.analysis[ply] : null;
   G.curA = a; G.curFen = inLine ? node.fen : fen;
   const whiteToMove = fen.split(" ")[1] === "w";
   const [wc, bc] = clocksBefore(f, ply);
@@ -460,25 +440,23 @@ function renderGame() {
   const lastUci = inLine ? v.line[v.idx - 1].uci : ply > 0 ? f.moves[ply - 1].uci : null;
   const tag = !inLine && ply > 0 ? playedTag(f, ply - 1) : null;
   drawBoard(inLine ? v.line[v.idx - 1].fen : fen, lastUci, boardShapes(over ? null : a, lastUci, tag));
-  drawBar(a);
-  setHtml("chances", chancesHtml(a, inLine));
-  $("board-box").classList.toggle("mine", !!(a && a.toby && a.toby.mine >= G.cfg.glow && !over));
+  const fin = a && a.toby && a.toby.final ? a.toby : null;  // the deepened answer: chances, marks, colours
+  drawBar(fin);
+  setHtml("chances", chancesHtml(fin, inLine));
+  $("board-box").classList.toggle("mine", !!(fin && fin.mine >= G.cfg.glow && !over));
 
   const isLive = G.view == null;
   $("live").classList.toggle("on", isLive && f.result === "*");
   $("live").textContent = f.result && f.result !== "*" ? (isLive ? f.result.replace(/1\/2/g, "½") : tx("end")) : tx("liveBtn");
 
   let st = "";
-  if (v) {
-    const note = !node ? "" : node.over ? tx("noteOver") : node.busy ? tx("noteBusy") : !a ? tx("noteAnalysing") : "";
-    st = `<span class="vari-line">${esc(tx("yourLine"))} ${variText(v)}</span>${esc(note)} <button id="vari-exit" class="link">${esc(tx("backToGame"))}</button>`;
-  }
+  if (v) st = `<span class="vari-line">${esc(tx("yourLine"))} ${variText(v)}</span> <button id="vari-exit" class="link">${esc(tx("backToGame"))}</button>`;
   else if (over) st = esc(tx("gameOver", { r: f.result.replace(/1\/2/g, "½") }));
   // (results still being computed show as "…" in the chances row, not here: this row would come and go)
   setHtml("state", st);
 
   // one panel under the board: AI coach text or the "moves by rating" graph, whichever tab the viewer chose;
-  // both are computed only on request, for the position on the board
+  // both are computed on request, for the game position on the board, and kept for every viewer
   const after = inLine ? esc(tx("yourLineAt", { m: ps(node.san) }))
     : ply > 0 ? esc(tx("afterMove", { m: `${Math.ceil(ply / 2)}.${ply % 2 ? "" : ".."} ${ps(f.moves[ply - 1].san)}` }))
     : esc(tx("startPos"));
@@ -490,15 +468,14 @@ function renderGame() {
     `<span class="ai-when">${after}</span></div>`;
   const coach = a && a[llmKey()];
   let body;
-  if (inLine) body = `<p class="ai-note">${esc(tx("lineNote"))}</p>`;  // viewers' lines: Stockfish only
+  if (inLine) body = `<p class="ai-note">${esc(tx("lineNote"))}</p>`;  // viewers' lines: no analysis
   else if (G.tab === "rating") body = byRatingHtml();
   else if (coach && coach.text) body = flag + `<p class="ai-text">${aiHtml(coach.text)}</p>`;
   else if (over && !a) body = `<p class="ai-note">${esc(tx("gameOverShort"))}</p>`;
-  else if (!a || !a.toby) body = `<p class="ai-note">${esc(tx("waitingAnalysis"))}</p>`;
   else body = `<p class="ai-note">${esc(G.coachNote[G.curFen] || tx("writing"))}</p>`;
   $("ai").classList.remove("hidden");
   setHtml("ai", tabs + `<div class="ai-body">${body}</div>`);
-  if (!inLine && G.tab === "coach" && a && a.toby && !coach) requestCoach(a);
+  if (!inLine && G.tab === "coach" && !coach && !(over && !a)) requestCoach(f, ply);
   if (!inLine && G.tab === "rating") requestByRating();
 
   renderMoves(f, ply);
@@ -526,118 +503,92 @@ function renderMoves(f, ply) {
 
 /* ---------- board (Lichess' chessground) ---------- */
 // Arrows, labels, last-move and check highlights are chessground's own, so the board looks and behaves as on
-// Lichess. Human arrows: green / yellow / red by move class, width by probability; engine moves: a thin blue line on top.
-const CLS_BRUSH = { good: "green", dubious: "yellow", mistake: "red" };
-const GLYPH = { inaccuracy: ["?!", "#56b4e9"], mistake: ["?", "#e69f00"], blunder: ["??", "#df5353"], find: ["!", "#22ac38"] };  // Lichess colours
+// Lichess. Arrows (Toby): width by probability; with Toby's first answer in a neutral colour, with the deepened one
+// coloured by the move's mark (grey without one) and the mark as a badge on the arrow.
+const BRUSHES = Object.fromEntries(["blunder", "mistake", "inaccuracy", "good", "very_good", "excellent", "first"]
+  .map((k, i) => [k, { key: "hb" + i, color: MCOL[k], opacity: 1, lineWidth: 10 }]));
 let cg = null, cgSig = "", cgShapeSig = "", cgKey = null, lastUserMove = 0;
 
 const position = (fen) => Chess.fromSetup(parseFen(fen).unwrap()).unwrap();
 
-function glyphSvg(tag) {  // Lichess-style glyph in the top-right corner of a square (square = 100x100 units)
-  const [text, fill] = GLYPH[tag];
-  return `<g transform="translate(71 -12) scale(0.4)"><circle cx="50" cy="50" r="50" fill="${fill}" stroke="#fff" stroke-width="8"/>` +
+// Lichess-style glyph in the top-right corner of a square (square = 100x100 units); in the bottom-right one when
+// an arrow with a badge comes into that square from above
+function glyphSvg(tag, low) {
+  const text = MARK[tag], fill = MCOL[tag];
+  return `<g transform="translate(71 ${low ? 71 : -12}) scale(0.4)"><circle cx="50" cy="50" r="50" fill="${fill}" stroke="#fff" stroke-width="8"/>` +
     `<text x="50" y="68" font-size="52" font-weight="700" font-family="'Noto Sans', Arial, sans-serif" text-anchor="middle" fill="#fff">${text}</text></g>`;
 }
 
-// Engine moves shown on the board: the best one and those almost as good (within cfg.engineClose of its win
-// probability, Lichess' curve, from the mover's side), at most cfg.engineMax: the ones players of this rating are
-// likeliest to choose.
-function engineMoves(a) {
-  const s = a && a.sf;
-  if (!s || !s.best) return [];
-  const lines = s.lines && s.lines.length ? s.lines : [{ uci: s.best, san: s.bestSan, cp: s.cp, mate: s.mate, wp: s.wp, pv: s.pv }];
-  const white = G.curFen.split(" ")[1] === "w", mv = (l) => (white ? l.wp : 1 - l.wp);
-  const tp = (u) => { const m = a.toby && a.toby.moves.find((x) => x.uci === u); return m ? m.p : 0; };
-  const close = lines.slice(1).filter((l) => mv(lines[0]) - mv(l) <= (G.cfg.engineClose ?? 0.03)).sort((x, y) => tp(y.uci) - tp(x.uci));
-  return [lines[0], ...close].slice(0, G.cfg.engineMax || 3);
-}
-// Shapes for chessground + G.arrowData (what a tap on an arrow explains). Human arrows (Toby): the three likeliest
-// moves, plus the move stronger players prefer (↑) when it is not among them; labels ?! ? ?? / ↑.
-// Human arrow widths, in 1/64 of a square (chessground lineWidth), in three steps by how many players of this
-// rating choose the move (p): most of them (p >= ARROW_STEPS[0], forced or obvious), a normal move, or one that
-// fewer than 1 in 10 find (p < ARROW_STEPS[1]). chessground's arrowhead is 4 line widths wide, so 16 is the widest
-// line whose head stays within one square; 10 stays wider than an engine line with its white casing (~5/64), so an
-// engine line drawn over it still shows the human arrow's colour on both sides.
-const ARROW_W = [16, 13, 10];
+// Shapes for chessground + G.arrowData (what a tap on an arrow shows). Arrows (Toby): the likeliest moves
+// (cfg.arrows, each chosen by at least cfg.arrowMinP of players), plus every ! or !! move not among them (marks
+// come with the deepened answer); the mark as a badge on the arrow, in the mark's colour.
+// Arrow widths, in 1/64 of a square (chessground lineWidth), in three steps by how many players of this rating
+// choose the move (p): most of them (p >= ARROW_STEPS[0], forced or obvious), a normal move, or one that fewer than
+// 1 in 10 find (p < ARROW_STEPS[1]). chessground's arrowhead is 4 line widths wide, so 16 is the widest line whose
+// head stays within one square. The tap area does not depend on the width (arrowsAt).
+const ARROW_W = [16, 12, 8];
 const ARROW_STEPS = [0.5, 0.1];
 const humanWidth = (p) => ((p || 0) >= ARROW_STEPS[0] ? ARROW_W[0] : (p || 0) >= ARROW_STEPS[1] ? ARROW_W[1] : ARROW_W[2]);
 function boardShapes(a, lastUci, tag) {
   G.arrowData = [];
+  G.dashed = [];
   const shapes = [];
-  if (G.arrows && a) {
-    const all = a.toby ? a.toby.moves : [];
-    let shown = all.filter((m) => m.p >= 0.02).slice(0, 3);
-    const up = all.find((m) => m.stronger);
-    if (up && !shown.includes(up)) shown.push(up);
-    const engAll = engineMoves(a);
-    let eng = G.computer ? engAll : [];  // Computer off: no engine lines (nor their tap targets)
-    // a move focused in the "by rating" graph: only its arrow (grey if Toby does not list it here)
+  if (a && a.toby) {
+    const all = a.toby.moves, fin = !!a.toby.final;
+    let shown = all.filter((m) => m.p >= (G.cfg.arrowMinP ?? 0.02)).slice(0, G.cfg.arrows || 3);
+    for (const m of all) if ((m.mark === "very_good" || m.mark === "excellent") && !shown.includes(m)) shown.push(m);
+    // a move focused in the "by rating" graph: only its arrow (dashed if Toby does not list it here)
     const focus = G.tab === "rating" && BYR.fen === G.curFen && BYR.focus;
-    if (focus) {
-      const fm = all.find((m) => m.uci === focus) || { uci: focus, p: 0.25, cls: null, only: true };
-      shown = [fm];
-      eng = eng.filter((e) => e.uci === focus);
-    }
-    // engine moves: thin blue lines with a white casing, all the same width, drawn by engineOnTop above everything
-    // (also the human arrow of the same move and its label), while the thick coloured human arrows keep the visual
-    // priority; each has its own small head, so moves along the same line stay apart
-    G.engDraw = eng.map((e) => e.uci);
-    eng.forEach((e) => {
-      if (!shown.find((m) => m.uci === e.uci)) G.arrowData.push({ kind: "engine", uci: e.uci, line: e, best: e === engAll[0] });
-    });
-    // human arrows (Toby): width = how likely the move is, colour = its practical quality
+    if (focus) shown = [all.find((m) => m.uci === focus) || { uci: focus, p: 0.25, only: true }];
     for (const m of [...shown].sort((x, y) => y.p - x.p)) {  // thinner arrows drawn last, on top
-      const s = { orig: m.uci.slice(0, 2), dest: m.uci.slice(2, 4), brush: CLS_BRUSH[m.cls] || "grey",
-        modifiers: { lineWidth: humanWidth(m.p) } };
-      const label = m.mark ? MARK[m.mark] : m.stronger ? "↑" : null;
-      if (label) s.label = { text: label };
+      if (m.only) { G.dashed.push(m.uci); continue; }  // a move Toby does not list here: a dashed grey arrow, no tap
+      const brush = !fin ? "first" : MARK[m.mark] ? m.mark : "good";
+      const s = { orig: m.uci.slice(0, 2), dest: m.uci.slice(2, 4), brush, modifiers: { lineWidth: humanWidth(m.p) } };
+      if (fin && MARK[m.mark]) s.label = { text: MARK[m.mark], fill: MCOL[m.mark] };
       shapes.push(s);
-      if (m.only) continue;  // a move only the graph knows: nothing to explain on a tap
-      const i = engAll.findIndex((e) => e.uci === m.uci);
-      G.arrowData.push({ kind: "human", uci: m.uci, m, line: i >= 0 ? engAll[i] : null, best: i === 0 });
+      G.arrowData.push({ uci: m.uci, m });
     }
   }
-  if (lastUci && GLYPH[tag]) shapes.push({ orig: lastUci.slice(2, 4), customSvg: { html: glyphSvg(tag) } });
+  // an arrow with a badge ending on that square from above (as shown): its badge sits near the top of the square
+  const above = (x) => (G.flipped ? -1 : 1) * (x.orig.charCodeAt(1) - x.dest.charCodeAt(1)) > 0;
+  G.markLow = !!lastUci && shapes.some((x) => x.label && x.dest === lastUci.slice(2, 4) && above(x));
+  if (lastUci && MARK[tag]) shapes.push({ orig: lastUci.slice(2, 4), customSvg: { html: glyphSvg(tag, G.markLow) } });
   return shapes;
 }
 
-// Engine lines above everything else on the board, the labels of the human arrows (?! ↑) included: chessground
-// draws arrows in one layer and labels in a higher one, so the engine lines go in a layer of their own above both
-// (style.css .hb-engine-top). Board units as chessground's: viewBox -4..4, one square = 1.
-function engineOnTop() {
+// The dashed arrow of a move focused in the "by rating" graph that Toby does not list, in a layer of its own above
+// chessground's (style.css .hb-top). Board units as chessground's: viewBox -4..4, one square = 1.
+function dashedOnTop() {
   const shapes = $("board").querySelector("svg.cg-shapes");
   if (!shapes) return;
-  let top = shapes.parentNode.querySelector("svg.hb-engine-top");
+  let top = shapes.parentNode.querySelector("svg.hb-top");
   if (!top) {
     top = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    top.setAttribute("class", "hb-engine-top");
+    top.setAttribute("class", "hb-top");
     shapes.parentNode.appendChild(top);
   }
   top.setAttribute("viewBox", shapes.getAttribute("viewBox") || "-4 -4 8 8");
   const flip = !!cg && cg.state.orientation === "black";
-  const moves = G.arrows ? G.engDraw || [] : [];
-  const sig = flip + moves.join();
+  const dashed = G.dashed || [];
+  const sig = flip + "|" + dashed.join();
   if (top.dataset.sig === sig) return;
   top.dataset.sig = sig;
-  top.innerHTML = moves.map((u) => engineSvg(u, flip)).join("");
+  top.innerHTML = dashed.map((u) => dashedSvg(u, flip)).join("");
+}
+// A move Toby does not list (a viewer's own pick in the "by rating" graph): a dashed grey arrow, so it is not taken
+// for a grey "good" arrow.
+function dashedSvg(uci, flip) {
+  const [x1, y1] = sqXY(uci.slice(0, 2), flip), [x2, y2] = sqXY(uci.slice(2, 4), flip);
+  const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len, nx = -uy, ny = ux;
+  const lw = 0.16, hl = 0.42, hw = 0.3, T = len - 0.1;
+  const at = (s, n) => `${(x1 + ux * s + nx * n).toFixed(3)},${(y1 + uy * s + ny * n).toFixed(3)}`;
+  return `<g opacity=".75"><line x1="${x1}" y1="${y1}" x2="${(x1 + ux * (T - hl)).toFixed(3)}" y2="${(y1 + uy * (T - hl)).toFixed(3)}" ` +
+    `stroke="${MCOL.good}" stroke-width="${lw}" stroke-dasharray=".22 .16"/>` +
+    `<polygon points="${[at(T, 0), at(T - hl, hw), at(T - hl, -hw)].join(" ")}" fill="${MCOL.good}"/></g>`;
 }
 function sqXY(sq, flip) {
   const f = sq.charCodeAt(0) - 97, r = +sq[1] - 1;
   return flip ? [3.5 - f, r - 3.5] : [f - 3.5, 3.5 - r];
-}
-// One engine move: a blue line (0.045 of a square) with a white casing, as roads on a map, so it stays readable over
-// any arrow or square, and a small filled head just short of the target square's centre. Softened (Lichess-like).
-function engineSvg(uci, flip) {
-  const [x1, y1] = sqXY(uci.slice(0, 2), flip), [x2, y2] = sqXY(uci.slice(2, 4), flip);
-  const C = "#2563eb", lw = 0.045, casing = 0.035, hl = 0.26, hw = 0.13;
-  const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len, nx = -uy, ny = ux;
-  const T = len - 0.06, at = (s, n) => `${(x1 + ux * s + nx * n).toFixed(3)},${(y1 + uy * s + ny * n).toFixed(3)}`;
-  const line = (w, c) => `<line x1="${x1}" y1="${y1}" x2="${(x1 + ux * (T - hl + 0.02)).toFixed(3)}" ` +
-    `y2="${(y1 + uy * (T - hl + 0.02)).toFixed(3)}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
-  const head = [at(T, 0), at(T - hl, hw), at(T - hl, -hw)].join(" ");
-  return `<g opacity=".8"><g opacity=".85">${line(lw + casing, "#fff")}` +
-    `<polygon points="${head}" fill="#fff" stroke="#fff" stroke-width=".05" stroke-linejoin="round"/></g>` +
-    `${line(lw, C)}<polygon points="${head}" fill="${C}"/></g>`;
 }
 function drawBoard(fen, lastUci, shapes) {
   const pos = position(fen), turn = pos.turn;
@@ -648,11 +599,10 @@ function drawBoard(fen, lastUci, shapes) {
       highlight: { lastMove: true, check: true },
       premovable: { enabled: false },
       movable: { free: false, showDests: true, events: { after: onUserMove } },
-      drawable: { enabled: true, visible: true,
-        brushes: { grey: { key: "gr", color: "#4a4a4a", opacity: 1, lineWidth: 10 } } },
+      drawable: { enabled: true, visible: true, brushes: BRUSHES },
     });
-    // the engine layer above chessground's (engineOnTop) is rebuilt whenever chessground redraws its layers
-    new MutationObserver(() => engineOnTop()).observe($("board"), { childList: true, subtree: true });
+    // the layer above chessground's (dashedOnTop) is rebuilt whenever chessground redraws its layers
+    new MutationObserver(() => dashedOnTop()).observe($("board"), { childList: true, subtree: true });
   }
   const sig = [fen, lastUci, G.flipped, G.cur].join("|");
   if (sig !== cgSig) {
@@ -668,7 +618,7 @@ function drawBoard(fen, lastUci, shapes) {
   }
   const shSig = JSON.stringify(shapes);
   if (shSig !== cgShapeSig) { cgShapeSig = shSig; cg.setAutoShapes(shapes); }
-  engineOnTop();  // engine moves can change while the human arrows stay the same
+  dashedOnTop();
 }
 
 /* ---------- the viewer's own analysis (a side line from a game position) ---------- */
@@ -698,23 +648,6 @@ function onUserMove(orig, dest) {
   if (!G.vari) { v.wasLive = G.view == null; G.vari = v; G.view = v.base; }  // freeze the game at the branch point while the viewer analyses
   scheduleRender();
 }
-// Ask the server for Stockfish on a position of the viewer's line (once per position). Viewers' lines get no Toby and
-// no AI coach: a human model is only reliable in positions humans reach, and a viewer's experiment often is not one.
-async function requestLine(f, v, idx) {
-  const node = v.line[idx - 1];
-  node.req = true;
-  try {
-    const r = await fetch("/api/line", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key: f.key, ply: v.base, moves: v.line.slice(0, idx).map((m) => m.uci) }) });
-    const d = await r.json();
-    if (d.busy) { node.busy = true; setTimeout(() => { node.req = false; node.busy = false; scheduleRender(); }, 5000); }
-    else if (d.over) node.over = true;
-    else node.a = { fen: d.fen, sf: d.sf, sfOnly: true };
-  } catch (e) {
-    node.busy = true;
-  }
-  scheduleRender();
-}
 function variText(v) {
   return v.line.map((m, i) => {
     const p = v.base + i, n = Math.floor(p / 2) + 1;
@@ -736,22 +669,14 @@ function nav(d) {  // ‹ / › : inside the viewer's line, otherwise through th
   setView(curPly(f) + d);
 }
 
-function drawBar(a) {
+function drawBar(t) {  // t: Toby's deepened answer (its practical chances), or null while it is computed
   const bar = $("bar");
   bar.classList.toggle("flipped", G.flipped);
-  const t = a && a.toby, s = a && a.sf;
   bar.classList.toggle("na", !t);
   const [w, d, l] = t ? t.wdl : [0.5, 0, 0.5];
   $("bar-white").style.height = (w * 100).toFixed(1) + "%";
   $("bar-draw").style.height = (d * 100).toFixed(1) + "%";
   $("bar-black").style.height = (l * 100).toFixed(1) + "%";
-  const mark = $("bar-sf");
-  mark.style.display = s && G.computer ? "" : "none";
-  if (s && G.computer) {
-    // the bar's white part ends at W; compare engine win probability with W + D/2 (expected score)
-    const y = G.flipped ? s.wp : 1 - s.wp;
-    mark.style.top = `calc(${(y * 100).toFixed(1)}% - 1.5px)`;
-  }
 }
 
 /* ---------- bubbles ---------- */
@@ -763,83 +688,76 @@ function showBubble(html, x, y) {
   b.style.left = Math.max(4, Math.min(box.width - bw - 4, x - bw / 2)) + "px";
   b.style.top = (y - bh - 14 > 0 ? y - bh - 14 : y + 18) + "px";
 }
-// Practical chances in words under the board, and the engine's score as on Lichess (tap: the bar's bubble).
-// Always the same row, with "…" for what is still being computed, so nothing under it moves when results arrive.
-function chancesHtml(a, sfOnly) {
-  const tb = a && a.toby, s = a && a.sf, wait = `<b class="wait" title="${esc(tx("analysing"))}">…</b>`;
-  if (sfOnly) return `<span class="ev">${s ? fmtEval(s) : "…"}</span>`;  // a viewer's line: the engine's score only
-  const v = (i) => (tb ? `<b>${pct(tb.wdl[i])}</b>` : wait);
-  return `<span>${esc(tx("white"))} ${v(0)}</span><span>${esc(tx("draw"))} ${v(1)}</span><span>${esc(tx("black"))} ${v(2)}</span>` +
-    `<span class="ev">${s ? fmtEval(s) : "…"}</span>`;
+// Practical chances in words under the board (tap: the bar's bubble). Always the same row, with "…" until Toby's
+// deepened answer is there, so nothing under it moves when results arrive. A viewer's own line: a short note.
+function chancesHtml(t, inLine) {
+  if (inLine) return `<span class="evoff">${esc(tx("lineShort"))}</span>`;
+  const wait = `<b class="wait" title="${esc(tx("analysing"))}">…</b>`;
+  const v = (i) => (t ? `<b>${pct(t.wdl[i])}</b>` : wait);
+  return `<span>${esc(tx("white"))} ${v(0)}</span><span>${esc(tx("draw"))} ${v(1)}</span><span>${esc(tx("black"))} ${v(2)}</span>`;
 }
-// The engine's line from the position on the board: 8 plies, numbered.
-function lineHtml(line) {
-  const parts = G.curFen.split(" ");
-  let n = +parts[5] || 1, w = parts[1] === "w", h = "";
-  (line.pv || []).slice(0, 8).forEach((san, i) => {
-    if (w) h += `${n}.&nbsp;`; else if (i === 0) h += `${n}...&nbsp;`;
-    h += `${esc(ps(san))} `;
-    if (!w) n++;
-    w = !w;
-  });
-  return `<div class="pv"><span class="muted">${esc(tx("engineLine"))} ${fmtEval(line)}:</span> ${h.trim()}</div>`;
-}
+// Bubbles show Toby's numbers only, nothing computed for them. A tapped arrow: the move, how many players at this
+// level choose it, and with the deepened answer its chances after it and its mark.
 function arrowBubble(d) {
-  const f = G.full[G.cur], fen = G.curFen, white = fen.split(" ")[1] === "w";
+  const f = G.full[G.cur], white = G.curFen.split(" ")[1] === "w";
   const mover = white ? f.white : f.black;
-  const t = G.curA && G.curA.toby;
-  // kept short: the move, how many players at this level choose it, engine tag, chances after it, the engine
-  // line; the explanation follows when it arrives
-  const eng = d.line ? `<span class="eng">${esc(tx(d.best ? "bestMove" : "closeMove"))} ${fmtEval(d.line)}</span>` : "";
-  let m = d.m, share;
-  if (d.kind === "engine") {
-    // the engine move is not among the arrows: its real share from Toby's list, or an upper bound when the
-    // list (the most likely moves only) does not reach it
-    m = t && t.moves.find((x) => x.uci === d.uci);
-    const minP = t && t.moves.length ? Math.min(...t.moves.map((x) => x.p)) : 0.02;
-    share = m ? pct(m.p) : minP < 0.01 ? "&lt;1%" : `&lt;${Math.ceil(minP * 100)}%`;
-  } else share = pct(m.p);
-  const san = m ? m.san : d.line ? d.line.san : d.uci;
-  let h = `<div class="bub-head"><b>${esc(ps(san))}</b> <span class="muted">${tx("ofPlayers", { p: share, elo: mover.elo_eff })}</span> ${eng}</div>`;
-  if (m && m.wdl) h += wdlHtml(m.wdl, t && t.wdl, white);
-  if (m && m.mark) h += `<div class="tagline">${esc(tx("markTag", { mark: MARK[m.mark], d: Math.round(m.drop * 100) }))}</div>`;
-  const lv = t && t.level;
-  if (m && m.stronger && lv) {
-    const p = (dist) => { const x = dist.find((y) => y.uci === m.uci); return pct(x ? x.p : 0); };
-    h += `<div class="tagline">${esc(tx("strongerTag", { elo: lv.strong, a: p(lv.distOwn), b: p(lv.distStrong) }))}</div>`;
+  const t = G.curA && G.curA.toby, m = d.m;
+  let h = `<div class="bub-head"><b>${markBadge(m.mark)}${esc(ps(m.san))}</b> <span class="muted">${tx("ofPlayers", { p: pct(m.p), elo: mover.elo_eff })}</span></div>`;
+  if (t && t.final && m.wdl) h += wdlHtml(m.wdl, t.wdl, white);
+  if (MARK[m.mark] && m.mark !== "very_good" && m.mark !== "excellent" && m.drop != null)
+    h += `<div class="tagline">${esc(tx("markTag", { mark: MARK[m.mark], d: Math.round(m.drop * 100) }))}</div>`;
+  return h;
+}
+// Tap on the piece that just moved (or its mark on the square): the played move against the best option the player
+// had, as the arrow bubble shows a candidate: Toby's expected scores of both, what the move gave away, and the
+// chances after it.
+function playedBubble(f, ply) {
+  const p = ply - 1, a = f.analysis[p], mv = f.moves[p];
+  const t = a && a.fen === f.fens[p] && a.toby;
+  if (!t || !t.moves || !t.final) return null;
+  const white = p % 2 === 0, mover = white ? f.white : f.black;
+  const pl = playedMove(f, p) || { uci: mv.uci, san: mv.san };
+  const best = t.moves.filter((x) => x.es != null).reduce((b, x) => (!b || x.es > b.es ? x : b), null);
+  const listed = t.moves.find((x) => x.uci === mv.uci);
+  const share = listed ? tx("ofPlayers", { p: pct(listed.p), elo: mover.elo_eff }) : esc(tx("pmOffList"));
+  const es = (x) => pct(x.es);
+  let h = `<div class="bub-head"><span class="muted">${esc(tx("pmTitle"))}</span> <b>${markBadge(pl.mark)}${esc(ps(mv.san))}</b> <span class="muted">${share}</span></div>`;
+  const now = f.analysis[ply] && f.analysis[ply].fen === f.fens[ply] && f.analysis[ply].toby;
+  if (pl.wdl) h += wdlHtml(pl.wdl, t.wdl, white);
+  else if (now && now.final) h += wdlHtml(now.wdl, t.wdl, white);
+  if (best && pl.es != null) {
+    if (best.uci === mv.uci) {
+      h += `<div class="cmp">${esc(tx("pmWasBest", { m: ps(mv.san), es: es(pl) }))}</div>`;
+      const next = t.moves.filter((x) => x.es != null && x.uci !== mv.uci).sort((x, y) => y.es - x.es)[0];
+      if (next) h += `<div class="cmp muted">${esc(tx("pmNext", { m: ps(next.san), es: es(next) }))}</div>`;
+    } else {
+      const d = Math.round((pl.drop != null ? pl.drop : best.es - pl.es) * 100);
+      h += `<div class="cmp">${markBadge(best.mark)}${esc(tx("pmBest", { m: ps(best.san), es: es(best) }))}</div>` +
+        `<div class="cmp">${esc(tx("pmPlayed", { m: ps(mv.san), es: es(pl), d }))}</div>`;
+    }
   }
-  // otherwise the move's own engine line: from Stockfish's lines or from the check of likely moves
-  const sfl = (G.curA && G.curA.sf && G.curA.sf.lines) || [];
-  const own = !d.line && m && (sfl.find((l) => l.uci === m.uci) || (t && t.sfCheck && t.sfCheck[m.uci]));
-  if (d.line || own) h += lineHtml(d.line || own);
   return h;
 }
 /* ---------- panel under the board: AI coach | Moves by rating ---------- */
-// Both are computed on request only, for the tab the viewer has open and the position on the board, so nothing
-// is spent on positions nobody looks at. Requests wait a moment, so stepping quickly through moves asks nothing.
-function byrBody() {
-  const f = G.full[G.cur], v = G.vari;
-  if (!f) return null;
-  return v && v.idx ? { key: f.key, ply: v.base, moves: v.line.slice(0, v.idx).map((m) => m.uci) }
-    : { key: f.key, ply: curPly(f), moves: [] };
-}
+// Both are computed on request only, for the tab the viewer has open and the game position on the board, then kept
+// for every viewer. Requests wait a moment, so stepping quickly through moves asks nothing.
 async function postJson(url, body) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   return r.json();
 }
 // AI coach text of the position: written by the server on the first request, then shared with every viewer.
-function requestCoach(a) {
+function requestCoach(f, ply) {
   const fen = G.curFen;
   if (G.coachReq[fen]) return;
   G.coachReq[fen] = true;
   setTimeout(async () => {
     if (G.curFen !== fen || G.tab !== "coach") { delete G.coachReq[fen]; return; }  // viewer moved on
     if (!G.coachReq[fen]) return;  // language changed meanwhile
-    const body = { ...byrBody(), lang: G.lang }, k = llmKey();
+    const k = llmKey();
     let note = null;
     try {
-      const j = await postJson("/api/coach", body);
-      if (j.text) a[k] = j;
+      const j = await postJson("/api/coach", { key: f.key, ply, lang: G.lang });
+      if (j.text) { const a = f.analysis[ply] && f.analysis[ply].fen === fen ? f.analysis[ply] : (f.analysis[ply] = { fen }); a[k] = j; }
       else if (j.notready) note = tx("waitingAnalysis");
       else if (j.limit) note = tx("coachLimit");
       else note = tx("coachOff");
@@ -863,7 +781,8 @@ function requestByRating() {
     if (BYR.fen !== fen) return;
     if (G.curFen !== fen || G.tab !== "rating") { BYR.fen = null; return; }  // viewer moved on: ask again later
     try {
-      const j = await postJson("/api/byrating", byrBody());
+      const f = G.full[G.cur];
+      const j = await postJson("/api/byrating", { key: f.key, ply: curPly(f) });
       if (BYR.fen !== fen) return;
       if (j.moves) Object.assign(BYR, { data: j, state: "ready" });
       else BYR.state = j.over ? "over" : "busy";
@@ -880,6 +799,7 @@ function onPanelClick(e) {
     G.tab = t.dataset.tab; setPref("tab", G.tab);
     scheduleRender(); return;
   }
+  if (e.target.closest(".byr-sub .info")) { G.byrInfo = !G.byrInfo; scheduleRender(); return; }
   const svg = e.target.closest("svg.byr-svg");
   if (svg && BYR.data && BYR.fen === G.curFen) {
     // a move's line or name: focus on that move (again: back to all moves)
@@ -897,12 +817,15 @@ function onPanelClick(e) {
     scheduleRender();
   }
 }
-const BYR_SHADES = { "#15781B": ["#5cb85c", "#0b4f10"], "#e68f00": ["#b36b00", "#f2b84b"], "#c0392b": ["#e57373", "#7d1f16"], "#8a8a8a": ["#bbbbbb", "#555555"], "#3b6fd6": ["#7da2ea", "#1d3f8a"] };
+// lighter and darker shades of each mark's colour, for a second and third line of the same colour
+const BYR_SHADES = {
+  [MCOL.good]: ["#a1a7b3", "#374151"], [MCOL.inaccuracy]: ["#c99700", "#f7d36b"], [MCOL.mistake]: ["#b34f00", "#f5a05c"],
+  [MCOL.blunder]: ["#ef7a7a", "#8e1f1f"], [MCOL.very_good]: ["#6fd67f", "#157a26"], [MCOL.excellent]: ["#5eead4", "#0f766e"],
+  "#b0b4bb": ["#d1d5db", "#8b9099"] };
 function byrColour(uci) {
-  const a = G.curA, sf = a && a.sf;
-  if (G.computer && sf && sf.best === uci) return "#3b6fd6";
+  const a = G.curA;
   const m = a && a.toby && a.toby.moves.find((x) => x.uci === uci);
-  return m && m.cls === "mistake" ? "#c0392b" : m && m.cls === "dubious" ? "#e68f00" : m && m.cls === "good" ? "#15781B" : "#8a8a8a";
+  return !m ? "#b0b4bb" : MCOL[m.mark] || MCOL.good;  // light grey: a move Toby does not list here
 }
 // Label positions (y = the label's middle) moved apart by at least gap and kept between lo and hi: pushed down
 // past their neighbours, then back up from hi if they ran over; with too many to fit, the gap shrinks.
@@ -917,7 +840,10 @@ function byRatingHtml() {
   const f = G.full[G.cur];
   const whiteToMove = G.curFen.split(" ")[1] === "w";
   const mover = f && (whiteToMove ? f.white : f.black), opp = f && (whiteToMove ? f.black : f.white);
-  let h = `<div class="byr-sub muted">${esc(tx("byrSub"))}</div>`;
+  // ⓘ: why the graph and the board can differ (no clock here; both ratings and clocks on the board)
+  let h = `<div class="byr-sub muted"><span>${esc(tx("byrSub"))}</span><button class="info${G.byrInfo ? " on" : ""}" ` +
+    `aria-expanded="${!!G.byrInfo}" aria-label="${esc(tx("byrInfoAria"))}">ⓘ</button></div>` +
+    (G.byrInfo ? `<div class="byr-info">${esc(tx("byrInfo"))}</div>` : "");
   if (BYR.fen !== G.curFen || BYR.state === "loading") return h + `<p class="ai-note">${esc(tx("calculating"))}</p>`;
   if (BYR.state === "over") return h + `<p class="ai-note">${esc(tx("byrOver"))}</p>`;
   if (BYR.state !== "ready") return h + `<p class="ai-note">${esc(tx("byrBusy"))}</p>`;
@@ -1042,6 +968,21 @@ function segDist([px, py], [x1, y1], [x2, y2]) {
   const dx = x2 - x1, dy = y2 - y1, t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)));
   return Math.hypot(px - x1 - t * dx, py - y1 - t * dy);
 }
+// A tap on the destination square of the game's last move shown (not in a viewer's own line): {ply, corner: on the
+// mark's corner of the square}.
+function playedAt(e) {
+  const f = G.full[G.cur];
+  if (!f || (G.vari && G.vari.idx)) return null;
+  const ply = curPly(f);
+  if (!ply) return null;
+  const r = $("board").getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width * 8, y = (e.clientY - r.top) / r.height * 8;
+  if (x < 0 || x >= 8 || y < 0 || y >= 8) return null;
+  const fx = Math.floor(x), fy = Math.floor(y);
+  const sq = String.fromCharCode(97 + (G.flipped ? 7 - fx : fx)) + (G.flipped ? fy + 1 : 8 - fy);
+  if (sq !== f.moves[ply - 1].uci.slice(2, 4)) return null;
+  return { ply, corner: x - fx > 0.55 && (G.markLow ? y - fy > 0.55 : y - fy < 0.45) };
+}
 function arrowsAt(e) {
   const r = $("board").getBoundingClientRect();
   const x = (e.clientX - r.left) / r.width * 8, y = (e.clientY - r.top) / r.height * 8;
@@ -1049,7 +990,7 @@ function arrowsAt(e) {
   const fx = Math.floor(x), fy = Math.floor(y);
   const sq = String.fromCharCode(97 + (G.flipped ? 7 - fx : fx)) + (G.flipped ? fy + 1 : 8 - fy);
   const onDest = (G.arrowData || []).filter((d) => d.uci.slice(2, 4) === sq);
-  if (onDest.length) return onDest.sort((d1, d2) => (d2.m ? d2.m.p : 0) - (d1.m ? d1.m.p : 0));
+  if (onDest.length) return onDest.sort((d1, d2) => d2.m.p - d1.m.p);
   let best = null, bd = 0.3;
   for (const d of G.arrowData || []) {
     const dist = segDist([x, y], sqCentre(d.uci.slice(0, 2)), sqCentre(d.uci.slice(2, 4)));
@@ -1057,69 +998,14 @@ function arrowsAt(e) {
   }
   return best ? [best] : [];
 }
-/* tapped arrows: numbers at once, the AI explanation of the move when it arrives (written on request) */
-const explainKey = (d) => G.curFen + "|" + explKey(d.uci);
-function explanationHtml(d) {
-  const stored = G.curA && G.curA.explain && G.curA.explain[explKey(d.uci)];
-  const e = stored ? { text: stored } : G.explain[explainKey(d)];
-  if (!e || e.pending) return `<div class="expl muted">${esc(tx("explaining"))}</div>`;
-  return e.text ? `<div class="expl">${aiHtml(e.text)}</div>` : e.note ? `<div class="expl muted">${esc(e.note)}</div>` : "";
-}
-function openArrowBubble(ds, x, y) {
-  const ctx = { ds, x, y, fen: G.curFen };
-  G.bubbleCtx = ctx;
-  const draw = (first) => {
-    // redraw only while this bubble is still open on the same position
-    if (G.bubbleCtx !== ctx || G.curFen !== ctx.fen || (!first && $("bubble").classList.contains("hidden"))) return;
-    const expl = (d) => (G.curA && G.curA.sfOnly ? "" : explanationHtml(d));
-    showBubble(ds.map((d) => arrowBubble(d) + expl(d)).join('<hr class="bub-sep">'), x, y);
-  };
-  draw(true);
-  if (G.curA && G.curA.sfOnly) return;  // a viewer's line: no AI explanations
-  for (const d of ds) requestExplain(d).then(() => draw(false));
-}
-async function requestExplain(d) {
-  const k = explainKey(d), f = G.full[G.cur];
-  if (!f || (G.curA && G.curA.explain && G.curA.explain[explKey(d.uci)]) || G.explain[k]) return;
-  G.explain[k] = { pending: true };
-  const v = G.vari;
-  const body = v ? { key: f.key, ply: v.base, moves: v.line.slice(0, v.idx).map((m) => m.uci), uci: d.uci, lang: G.lang }
-    : { key: f.key, ply: curPly(f), moves: [], uci: d.uci, lang: G.lang };
-  let res;
-  try {
-    const r = await fetch("/api/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const j = await r.json();
-    if (j.text) res = { text: j.text };
-    else if (j.notready) res = { note: tx("explNotReady") };
-    else if (j.limit) res = { note: tx("explLimit") };
-    else res = { note: tx("explOff") };
-  } catch (e) {
-    res = { note: tx("explOff") };
-  }
-  G.explain[k] = res;
-  if (!res.text) setTimeout(() => { if (G.explain[k] === res) delete G.explain[k]; }, 20000);  // allow a retry later
-}
-// Tap on the bar: the numbers of the position, then an AI explanation of why they are what they are
-// (written on request, stored like move explanations under the key "position").
-const POS = { uci: "position" };
+// Tap on the bar or the chances row: the practical chances and the chance of a mistake now.
 function barBubble() {
-  const f = G.full[G.cur];
-  const a = G.curA;  // analysis of the position on the board (game or the viewer's line)
-  if (!f || !a) return;
-  const ctx = { bar: true, fen: G.curFen };
-  G.bubbleCtx = ctx;
-  const draw = (first) => {
-    if (G.bubbleCtx !== ctx || G.curFen !== ctx.fen || (!first && $("bubble").classList.contains("hidden"))) return;
-    let h = `<b>${esc(tx("practicalChances"))}</b>`;
-    if (a.toby) h += `<br>${esc(tx("white"))} ${pct(a.toby.wdl[0])} · ${esc(tx("draw"))} ${pct(a.toby.wdl[1])} · ${esc(tx("black"))} ${pct(a.toby.wdl[2])}<br><small>${esc(tx("forThese"))}</small>`;
-    else h += `<br>${esc(tx(a.sfOnly ? "lineNote" : "coming"))}`;
-    if (a.sf) h += `<br><span style="color:#8fb0ff">▬</span> ${esc(tx("bestPlay", { e: fmtEval(a.sf), m: ps(a.sf.bestSan) }))}`;
-    if (a.toby) h += `<br>${esc(tx("chanceMistake", { p: pct(a.toby.mine) }))}`;
-    if (a.toby) h += explanationHtml(POS);
-    showBubble(h, 20, 30);
-  };
-  draw(true);
-  if (a.toby) requestExplain(POS).then(() => draw(false));
+  const t = G.curA && G.curA.toby;
+  let h = `<b>${esc(tx("practicalChances"))}</b>`;
+  if (G.vari && G.vari.idx) h += `<br>${esc(tx("lineNote"))}`;
+  else if (t && t.final) h += `<br>${esc(tx("white"))} ${pct(t.wdl[0])} · ${esc(tx("draw"))} ${pct(t.wdl[1])} · ${esc(tx("black"))} ${pct(t.wdl[2])}<br><small>${esc(tx("forThese"))}</small><br>${esc(tx("chanceMistake", { p: pct(t.mine) }))}`;
+  else h += `<br>${esc(tx("coming"))}`;
+  showBubble(h, 20, 30);
 }
 
 /* ---------- render + events ---------- */
@@ -1179,14 +1065,6 @@ function bind() {
     if (m && G.vari) { G.vari.idx = +m.dataset.i; scheduleRender(); }
   });
   $("flip").addEventListener("click", () => { G.flipped = !G.flipped; scheduleRender(); });
-  const comp = $("computer");
-  const showComputer = () => { comp.checked = G.computer; $("game").classList.toggle("nocomp", !G.computer); };
-  showComputer();
-  comp.addEventListener("change", () => {
-    G.computer = comp.checked; saveComputer(G.computer); showComputer();
-    $("bubble").classList.add("hidden");  // a bubble of an engine line that is no longer drawn
-    scheduleRender();
-  });
   $("moves").addEventListener("click", (e) => { const m = e.target.closest(".m"); if (m) setView(+m.dataset.p); });
   $("bar").addEventListener("click", barBubble);
   $("chances").addEventListener("click", (e) => { e.stopPropagation(); barBubble(); });
@@ -1198,16 +1076,21 @@ function bind() {
     b.classList.add("hidden");
     if (e.target.closest("#board-box, #bar, #chances")) e.stopPropagation();
   }, true);
-  // board: tap an arrow for its numbers; swipe for moves
+  // board: tap an arrow or the piece that just moved for its numbers; swipe for moves
   const box = $("board-box");
   box.addEventListener("click", (e) => {
     if (e.target.closest("#bubble")) return;  // taps inside the bubble are not taps on the board
     // a tap that selected a piece or just made a move is chessground's, not a question about an arrow
     if ((cg && cg.state.selected) || Date.now() - lastUserMove < 400) { $("bubble").classList.add("hidden"); return; }
+    const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    // the piece that just moved (or its mark in the square's corner): the played move explained, unless arrows end
+    // on that square and the tap is not on the mark
+    const pt = playedAt(e);
     const ds = arrowsAt(e);
+    const pb = pt && (!ds.length || pt.corner) ? playedBubble(G.full[G.cur], pt.ply) : null;
+    if (pb) { showBubble(pb, x, y); return; }
     if (!ds.length) { $("bubble").classList.add("hidden"); return; }
-    const r = box.getBoundingClientRect();
-    openArrowBubble(ds, e.clientX - r.left, e.clientY - r.top);
+    showBubble(ds.map(arrowBubble).join('<hr class="bub-sep">'), x, y);
   });
   // swipe left / right for moves, unless the touch starts on a piece that can be moved
   let sx = null, sy = null;

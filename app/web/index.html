@@ -36,7 +36,7 @@
     </header>
     <div id="p-top" class="player"></div>
     <div class="board-wrap">
-      <div id="bar" class="bar" title="Practical chances" data-i18n-title="barTitle"><div id="bar-black" class="seg black"></div><div id="bar-draw" class="seg draw"></div><div id="bar-white" class="seg white"></div><div id="bar-sf" class="sfmark"></div></div>
+      <div id="bar" class="bar" title="Practical chances" data-i18n-title="barTitle"><div id="bar-black" class="seg black"></div><div id="bar-draw" class="seg draw"></div><div id="bar-white" class="seg white"></div></div>
       <div id="board-box" class="board-box"><div id="board" class="cg-wrap"></div><div id="bubble" class="bubble hidden"></div></div>
     </div>
     <div id="p-bottom" class="player"></div>
@@ -48,10 +48,9 @@
       <button id="live" class="live">Live</button>
       <button id="next" class="icon" data-i18n-aria="next">&#8250;</button>
       <button id="flip" class="icon" data-i18n-aria="flip">&#8645;</button>
-      <label class="comp" data-i18n-title="computerTitle"><input id="computer" type="checkbox" role="switch"><i class="knob" aria-hidden="true"></i><span data-i18n="computer">Computer</span></label>
     </div>
     <div class="legend">
-      <span><i class="sw good"></i><span data-i18n="legGood">keeps chances</span></span><span><i class="sw dubious"></i><span data-i18n="legDubious">spoils a little</span></span><span><i class="sw mistake"></i><span data-i18n="legMistake">mistake</span></span><span><i class="sw engine"></i><span data-i18n="legEngine">engine moves</span></span>
+      <span><i class="mk blunder">??</i><span data-i18n="legBlunder">blunder</span></span><span><i class="mk mistake">?</i><span data-i18n="legMistake">mistake</span></span><span><i class="mk inaccuracy">?!</i><span data-i18n="legInaccuracy">inaccuracy</span></span><span><i class="sw good"></i><span data-i18n="legGood">good</span></span><span><i class="mk very_good">!</i><span data-i18n="legVeryGood">very good</span></span><span><i class="mk excellent">!!</i><span data-i18n="legExcellent">excellent</span></span>
     </div>
    </div>
    <!-- AI coach / by rating and the moves: above the moves in portrait, under them beside the board -->
@@ -66,7 +65,6 @@
     <p data-i18n-html="how2"></p>
     <p data-i18n-html="how3"></p>
     <p data-i18n-html="how4"></p>
-    <p data-i18n-html="how5"></p>
   </details>
 </div>
 <footer class="credits">

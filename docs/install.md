@@ -6,8 +6,8 @@ see [Docker](#docker).
 
 ## What you need
 
-1. **A server** for the tournament days: Ubuntu 24.04, x86-64, with **dedicated CPU cores** (for example Hetzner
-   CCX or OVH dedicated-CPU lines). About 16 cores follow 40 classical games; see [Choosing a server](#choosing-a-server).
+1. **A server** for the tournament days: Ubuntu 24.04, x86-64, best with an NVIDIA GPU (for example Hetzner GEX);
+   see [Choosing a server](#choosing-a-server).
 2. **The broadcast address**, for example `live.example.org`, pointing at the server: an A record (and AAAA for
    IPv6) at your DNS provider with the server's IP address. HTTPS starts working once this record is in place.
 3. **Toby 2**: nothing to do. The wizard (and the Docker setup) downloads "Toby-linux-light" from
@@ -57,17 +57,16 @@ is different, and it restarts the broadcast. Or edit `app/settings.toml` ([setti
 | Question | Where to look |
 |---|---|
 | Is it following the round? | The page itself; the round name is at the top. |
-| Is the analysis keeping up? | `https://<address>/api/status`: `latency_live_s_last10min` is the time from a move to its analysis (p50 typical, p95 slowest). |
+| Is the analysis keeping up? | `https://<address>/api/status`: `latency_s` of the last 10 minutes, `first` (a move to its arrows) and `marks` (to its colours, marks and chances), p50 typical, p90 slowest. |
 | How many viewers? | `clients` in `/api/status`. |
-| What did the AI coach cost today? | `llm.spent_today_usd` and `llm.explain_spent_today_usd` in `/api/status`. |
+| What did the AI coach cost today? | `llm.spent_today_usd` in `/api/status`. |
 | Errors | `journalctl -u humanboard -f`, or `app/logs/humanboard.log`. A status line is logged every minute. |
 
 - **Restarting** (`sudo systemctl restart humanboard`) is safe at any time. Games reload from Lichess at once;
   the analysis is computed again, current positions first.
 - **Corrections** of wrongly entered moves on Lichess are handled automatically.
-- **If the analysis falls behind** (p95 for `toby` above about a minute while games are live), the server is too
-  small. Set `backfill = false` under `[advanced]` in the settings (only current and viewed positions are
-  analysed), or move to a bigger server.
+- **If the analysis falls behind** (`marks` p90 above about 10 s while games are live), the server is too small.
+  Current positions and the positions viewers look at still go first; move to a bigger server.
 
 ## After the event
 
@@ -82,29 +81,24 @@ cd /srv/humanboard && sudo git pull && sudo bash setup.sh
 
 ## Choosing a server
 
-All analysis runs on the CPU.
+Toby does nearly all the work: one call per position. Stockfish runs only for AI coach texts.
 
-- From the number of physical cores C, the program starts:
-  - C / 8 Stockfish workers (rounded up, one thread each);
-  - (C − Stockfish workers) / 3 Toby workers;
-  - two extra Stockfish per Toby worker, for checks of likely moves.
-- **Cost of a position** (measured on a 16-core desktop, December 2026): our Stockfish about 1.3 core-seconds; the
-  Toby stage about 12, of which Toby itself about 9 (a busy Toby process uses about 3 to 4 cores) and the checks of
-  likely moves about 1.6; the threat search for the AI coach about 0.3 more. With 2 Stockfish and 4 Toby workers both stages handled about 1.45 positions a second, and
-  new positions got Toby's result in about 5 s (median) while earlier positions were analysed as well.
-- 40 games need about 0.45 positions a second, so 16 cores leave about three times that for the backfill, viewers'
-  own lines and recalculations on the clock.
-- **About 16 dedicated cores** follow 40 classical games (90+30) comfortably. Fewer cores work for fewer games.
-  Check `latency_live_s_last10min` during a test.
-- **RAM.** About 1.5 GB per Toby worker plus 1 to 2 GB, so 8 GB for 16 cores. The README has a
-  [rough table](../README.md#how-big-a-server) by number of games.
-- **Disk.** Toby needs about 2 GB.
-- **Virtual servers** often report every vCPU as a core. The wizard's check prints the worker counts. If they look
-  wrong, set `cores` under `[advanced]` to the number of cores you pay for.
+- **With an NVIDIA GPU** (Toby Full) a position takes well under a second of the GPU; each Toby process needs about
+  two vCPUs and 0.9 GB of the GPU's memory. A GPU with 8 GB and 8 vCPUs or more follow 40 classical games (an RTX 4060
+  desktop kept up with 40 boards replayed at twice the real pace, December 2026). Plan by physical cores
+  (hyperthreading adds about 17 %): with a GPU, 8 cores of Zen 4 or newer and 32 GB RAM are a balanced minimum.
+  Cloud options without a setup fee (December 2026): OVHcloud Public Cloud l4-90 (22 vCPU EPYC 9454, L4) or a10-45
+  (30 vCPU EPYC 9554, A10), billed by the hour until the instance is deleted.
+- **Without a GPU** (Toby Light) a position costs about 12 core-seconds and each Toby process keeps about six vCPUs
+  busy; check a CPU-only server with a replay of the games you expect before the event.
+- The program sizes itself at start (see [Processes and threads](architecture.md#processes-and-threads)); the
+  wizard's check and `/api/status` (`machine`) print what it chose. The AI coach's Stockfish pool (8 processes) runs
+  at a lower priority than Toby.
+- **RAM.** Up to about 2.5 GB per Toby process plus 2 GB. The README has a [table](../README.md#how-big-a-server).
+- **Disk.** Toby needs about 2 GB (Full more, with its CUDA libraries).
 - **A demo server** (wizard: "What should this server show?" → demo) replays finished games whose analysis is
-  computed in advance, so it needs almost no CPU. The smallest shared server is enough, for example Hetzner CX23
-  (2 vCPU, 4 GB RAM, about €6 a month with an IPv4 address, December 2026). Toby still starts for anything not
-  computed in advance and takes about 1.5 GB of RAM per process; on such a server the program starts one.
+  computed in advance, so it computes nothing. The smallest shared server is enough, for example Hetzner CX23
+  (2 vCPU, 4 GB RAM, about €6 a month with an IPv4 address, December 2026).
 
 ## Without the wizard
 
@@ -180,8 +174,7 @@ same command again after `git pull`.
 4. Logs: `docker compose logs -f app` (add `-f compose.demo.yaml` before `logs` for the demo). After changing the
    settings: `docker compose restart app`. After `git pull`: run the `up -d --build` command again.
 
-The program starts as many engine workers as the container sees cores; on a virtual server set `cores` under
-`[advanced]` if needed (see [Choosing a server](#choosing-a-server)).
+The program sizes its processes from the vCPUs the container sees (see [Choosing a server](#choosing-a-server)).
 
 ## Terms
 
@@ -191,4 +184,4 @@ The program starts as many engine workers as the container sees cores; on a virt
 | Group | A section of the tournament shown together, such as Open A. One broadcast per group, or one for all. |
 | Board | A game's board number in its round; with the group it names a game: A-7. |
 | Practical chances | Chances of a White win, a draw or a Black win for these two players with these clocks. |
-| Engine | A chess program: Stockfish (strongest play) and Toby 2 (human-like play). |
+| Engine | A chess program: Toby 2 (human-like play) for everything on the page, Stockfish (strongest play) only for the AI coach's facts. |

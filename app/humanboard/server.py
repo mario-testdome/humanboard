@@ -10,8 +10,10 @@ import time
 import logging
 from pathlib import Path
 
-import chess
 from aiohttp import web
+
+from . import constants as C
+from .llm import stage as text_stage
 
 log = logging.getLogger("server")
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -24,7 +26,7 @@ def sse(event, data):
 class Hub:
     """Fan-out of events to SSE clients, each getting only what its screen shows (POST /api/sub):
       * rows: groups whose game list is on screen ("*" = all), plus followed games: a thin "row" event per
-        change of a game and a thin "rowa" event when the current position gets its eval or chances;
+        change of a game and a thin "rowa" event when the current position gets its practical chances;
       * game: the open game: every "game" event (moves) and every "analysis" event of that game.
     A client that cannot keep up is disconnected."""
 
@@ -72,11 +74,10 @@ class Hub:
         if event == "game":  # meta only, without the moves
             return sse("row", {k: v for k, v in data.items() if k not in ("moves", "fens", "from")})
         g = self.t.games.get(data["key"])
-        if g is None or data["ply"] != g.ply or data["stage"] not in ("sf", "toby"):
-            return None  # the list shows the current position only
-        d = data["data"]
-        thin = {"wp": d["wp"], "cp": d["cp"], "mate": d["mate"]} if data["stage"] == "sf" else {"wdl": d["wdl"]}
-        return sse("rowa", {"key": data["key"], "ply": data["ply"], "fen": data["fen"], "stage": data["stage"], "data": thin})
+        if g is None or data["ply"] != g.ply or data["stage"] != "toby" or not data["data"].get("wdl"):
+            return None  # the list shows the practical chances of the current position only
+        return sse("rowa", {"key": data["key"], "ply": data["ply"], "fen": data["fen"], "stage": "toby",
+                            "data": {"wdl": data["data"]["wdl"]}})
 
 
 def make_app(cfg, tournament, pipeline, hub):
@@ -153,218 +154,113 @@ def make_app(cfg, tournament, pipeline, hub):
             await pipeline.set_view(int(d["id"]), g, ply)
         return web.json_response({"ok": True})
 
-    @routes.post("/api/line")
-    async def line(req):
-        """A viewer's own line: {key, ply (branch point), moves: [uci, ...]} -> {fen, sf}. Stockfish only: no Toby
-        and no AI coach in viewers' lines (see Pipeline.analyse_line)."""
+    def position(d):
+        """The game and ply a request is about: {key, ply}."""
+        try:
+            g = tournament.games[d["key"]]
+            ply = int(d["ply"])
+        except (KeyError, ValueError, TypeError) as e:
+            raise web.HTTPBadRequest(text=str(e))
+        if not 0 <= ply <= len(g.moves):
+            raise web.HTTPBadRequest(text="bad ply")
+        return g, ply
+
+    async def body(req):
         try:
             d = await req.json()
-            g = tournament.games[d["key"]]
-            ply, moves = int(d["ply"]), [str(m) for m in d["moves"]]
-            if not 0 <= ply <= len(g.moves) or not 1 <= len(moves) <= 40:
-                raise ValueError("bad ply or line length")
-            board = chess.Board(g.fen_at(ply))
-            for m in moves:
-                mv = chess.Move.from_uci(m)
-                if mv not in board.legal_moves:
-                    raise ValueError("illegal move")
-                board.push(mv)
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError) as e:
+        except json.JSONDecodeError as e:
             raise web.HTTPBadRequest(text=str(e))
-        if board.is_game_over():
-            return web.json_response({"fen": board.fen(), "over": True})
-        res = await pipeline.analyse_line(g, ply, moves, board.fen())
-        if res is None:
-            return web.json_response({"busy": True}, status=503)
-        return web.json_response(res)
+        if not isinstance(d, dict):
+            raise web.HTTPBadRequest(text="expected an object")
+        return d
 
-    inflight = {}                                   # (fen, uci) -> future of an explanation being written
-    taps = collections.defaultdict(collections.deque)  # client -> times of explanation requests
-    TAPS_PER_HOUR = 30
-
-    POSITION = "position"  # uci value for an explanation of the position (stored under this key)
-    # demo: the AI coach texts of game positions come from the demo pack (never written while it loops); taps on the
-    # bar or an arrow are written on request within the daily limit and kept, so each is paid for once
+    # demo: the AI coach texts come from the demo pack (never written while it loops)
     demo = cfg["demo"]["enabled"]
+    inflight = {}   # fen -> future of a coach text being written (one call writes every language)
+    coach_calls = collections.defaultdict(collections.deque)  # client -> times of texts asked to be written
 
-    @routes.post("/api/explain")
-    async def explain(req):
-        """A viewer tapped a candidate move: {key, ply, moves (own line, may be empty), uci} -> {text}.
-        Game positions keep their explanations (shared by all viewers); costs have their own daily cap."""
+    def text_for(g, ply, fen):
+        """The future of position ply's coach text (every language), started once per position."""
+        if fen in inflight:
+            return inflight[fen]
         llm = pipeline.llm
-        if llm is None:
-            return web.json_response({"off": True}, status=503)
-        try:
-            d = await req.json()
-            g = tournament.games[d["key"]]
-            ply, line, uci = int(d["ply"]), [str(m) for m in d.get("moves") or []], str(d["uci"])
-            lang = d.get("lang") if d.get("lang") in cfg["_langs"] else "en"
-            pos = uci == POSITION  # the viewer asked about the position itself (tap on the bar)
-            if not 0 <= ply <= len(g.moves) or len(line) > 40:
-                raise ValueError("bad ply or line length")
-            board = chess.Board(g.fen_at(ply))
-            for i, m in enumerate(line + ([] if pos else [uci])):
-                mv = chess.Move.from_uci(m)
-                if mv not in board.legal_moves:
-                    raise ValueError("illegal move")
-                if i < len(line):  # the tapped move itself is not played
-                    board.push(mv)
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError) as e:
-            raise web.HTTPBadRequest(text=str(e))
-        fen = board.fen()
-        if line:  # viewers' lines: Stockfish only
-            return web.json_response({"line": True}, status=409)
-        # the AI only puts facts into words: it waits for all of them (asked for at once in lazy facts mode)
-        if not await pipeline.facts(g, ply, fen):
-            return web.json_response({"notready": True}, status=409)
-        a = g.analysis.get(ply)
-        if a and a.get("fen") != fen:
-            a = None
-        if not a or not a.get("toby") or not a["toby"].get("final", True):  # marks still on the way
-            return web.json_response({"notready": True}, status=409)
-        store = a.setdefault("explain", {})
-        skey = uci if lang == "en" else f"{uci}|{lang}"  # explanations are kept per language
-        if skey in store:
-            return web.json_response({"text": store[skey]})
-        ident = (fen, uci)  # one call writes every language
-        if ident not in inflight:
-            client = client_ip(req)
-            t, now = taps[client], time.time()
-            while t and t[0] < now - 3600:
-                t.popleft()
-            if len(t) >= TAPS_PER_HOUR:
-                return web.json_response({"limit": True}, status=429)
-            t.append(now)
 
-            async def write():
-                if pos:
-                    res = await llm.explain(g, ply, line, a, None, None)
-                else:
-                    sf_after = await pipeline.sf_after(g.moves[:ply] + line + [uci])
-                    res = await llm.explain(g, ply, line, a, uci, sf_after)
-                if res is None:
-                    return None
-                for lg, text in res[0].items():  # every language comes from one call
-                    store[uci if lg == "en" else f"{uci}|{lg}"] = text
-                return res[0]
-            inflight[ident] = asyncio.ensure_future(write())
-            inflight[ident].add_done_callback(lambda _f: inflight.pop(ident, None))
-        try:
-            texts = await asyncio.shield(inflight[ident])
-        except Exception as e:
-            log.warning("explain failed: %s", e)
-            return web.json_response({"error": True}, status=502)
-        if texts is None:
-            return web.json_response({"budget": True}, status=503)
-        return web.json_response({"text": texts.get(lang) or texts.get("en")})
-
-    coach_calls = collections.defaultdict(collections.deque)  # client -> request times (LLM texts written)
-    COACH_PER_HOUR = 120
+        async def write():
+            t0 = time.time()
+            if not await pipeline.ready(g, ply, fen):
+                return "notready"
+            ai = await pipeline.coach_searches(g, ply)
+            a = g.analysis.get(ply)
+            if a is None or a.get("fen") != fen:
+                return "notready"
+            out = await llm.write(g, ply, a, ai)
+            if out is None:
+                return None
+            pipeline.lat["coach"].append((time.time(), time.time() - t0))
+            for lg, res in out.items():
+                a[text_stage(lg)] = res
+                if g.fen_at(ply) == fen:
+                    await hub.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": text_stage(lg),
+                                                   "data": res})
+            return out
+        fut = inflight[fen] = asyncio.ensure_future(write())
+        fut.add_done_callback(lambda _f: inflight.pop(fen, None))
+        return fut
 
     @routes.post("/api/coach")
     async def coach(req):
-        """AI coach text of the position on a viewer's board (only written when someone has the AI coach tab
-        open): {key, ply, moves} -> {source, text}. Game positions keep the text and publish it to everyone."""
-        llm = pipeline.llm
-        try:
-            d = await req.json()
-            g = tournament.games[d["key"]]
-            ply, line = int(d["ply"]), [str(m) for m in d.get("moves") or []]
-            if llm is None and not (demo and not line):  # a demo's game positions have their texts in the pack
-                return web.json_response({"off": True}, status=503)
-            lang = d.get("lang") if d.get("lang") in cfg["_langs"] else "en"
-            if not 0 <= ply <= len(g.moves) or len(line) > 40:
-                raise ValueError("bad ply or line length")
-            board = chess.Board(g.fen_at(ply))
-            for m in line:
-                mv = chess.Move.from_uci(m)
-                if mv not in board.legal_moves:
-                    raise ValueError("illegal move")
-                board.push(mv)
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError) as e:
-            raise web.HTTPBadRequest(text=str(e))
-        fen = board.fen()
-        if line:  # viewers' lines: Stockfish only
-            return web.json_response({"line": True}, status=409)
-        if not demo and not await pipeline.facts(g, ply, fen):  # the AI only puts facts into words: all of them
-            return web.json_response({"notready": True}, status=409)
+        """The AI coach text of a game position: {key, ply, lang} -> {text}; {off: true} when the AI coach is not
+        available. Written once on request (the AI coach tab is open), kept and sent to everyone watching."""
+        d = await body(req)
+        g, ply = position(d)
+        lang = d.get("lang") if d.get("lang") in cfg["_langs"] else "en"
+        fen = g.fen_at(ply)
+        st = text_stage(lang)
         a = g.analysis.get(ply)
-        if a and a.get("fen") != fen:
-            a = None
-        if not a or not a.get("toby") or not a["toby"].get("final", True):  # marks still on the way
-            return web.json_response({"notready": True}, status=409)
-        stage = "llm" if lang == "en" else f"llm_{lang}"  # coach texts are kept per language
-        if a.get(stage):
-            if demo and not line:  # the pack's text, after a delay like the AI's own
-                await asyncio.sleep(random.uniform(*cfg["demo"]["ai_delay"]))
-            return web.json_response(a[stage])
-        if demo and not line:  # demo: game positions only have the texts of its pack (no AI cost while it loops)
-            from .llm import template
-            return web.json_response({"source": "template", "text": template(g, ply, a)})
-        ident = ("coach", fen)  # one call writes every language
-        if ident not in inflight:
-            client = client_ip(req)
-            t, now = coach_calls[client], time.time()
+        if a and a.get("fen") == fen and a.get(st):
+            return web.json_response(a[st])
+        if demo:
+            if a and a.get("fen") == fen and a.get("llm"):  # the pack's English text when it has no translation
+                await asyncio.sleep(random.uniform(*C.DEMO_AI_DELAY))
+                return web.json_response(a["llm"])
+            return web.json_response({"off": True}, status=503)
+        llm = pipeline.llm
+        if llm is None or not llm.available():
+            return web.json_response({"off": True}, status=503)
+        if fen not in inflight:
+            client, now = client_ip(req), time.time()
+            t = coach_calls[client]
             while t and t[0] < now - 3600:
                 t.popleft()
-            if len(t) >= COACH_PER_HOUR:
+            if len(t) >= C.COACH_PER_HOUR:
                 return web.json_response({"limit": True}, status=429)
             t.append(now)
-
-            async def write():
-                # what a stronger player would choose here (2 quick Toby calls, only when a text is written)
-                gap = int(cfg["toby"].get("stronger_gap") or 0)
-                moves = g.moves[:ply] + line
-                own = int((g.white if len(moves) % 2 == 0 else g.black).get("elo_eff") or 0)
-                if gap and own and not a["toby"].get("level"):
-                    lv = await pipeline.level(moves, own, min(2800, own + gap))
-                    if lv:
-                        a["toby"]["level"] = lv
-                out = await llm.describe(g, ply, line, a)
-                for lg, res in out.items():
-                    st = "llm" if lg == "en" else f"llm_{lg}"
-                    a[st] = res
-                    if not line and g.fen_at(ply) == fen:
-                        await hub.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": st, "data": res})
-                return out
-            inflight[ident] = asyncio.ensure_future(write())
-            inflight[ident].add_done_callback(lambda _f: inflight.pop(ident, None))
         try:
-            out = await asyncio.shield(inflight[ident])
-        except Exception as e:
-            log.warning("coach failed: %s", e)
-            return web.json_response({"error": True}, status=502)
+            out = await asyncio.shield(text_for(g, ply, fen))
+        except Exception:
+            log.exception("coach failed")
+            return web.json_response({"off": True}, status=503)
+        if out == "notready":
+            return web.json_response({"notready": True}, status=409)
+        if out is None:
+            return web.json_response({"off": True}, status=503)
         return web.json_response(out.get(lang) or out["en"])
 
     @routes.post("/api/byrating")
     async def by_rating(req):
-        """Graph 'moves by rating': {key, ply, moves (viewer's own line, may be empty)} -> {grid, moves}."""
-        try:
-            d = await req.json()
-            g = tournament.games[d["key"]]
-            ply, line = int(d["ply"]), [str(m) for m in d.get("moves") or []]
-            if not 0 <= ply <= len(g.moves) or len(line) > 40:
-                raise ValueError("bad ply or line length")
-            board = chess.Board(g.fen_at(ply))
-            for m in line:
-                mv = chess.Move.from_uci(m)
-                if mv not in board.legal_moves:
-                    raise ValueError("illegal move")
-                board.push(mv)
-        except (KeyError, ValueError, TypeError, json.JSONDecodeError) as e:
-            raise web.HTTPBadRequest(text=str(e))
-        if line:  # viewers' lines: Stockfish only
-            return web.json_response({"line": True}, status=409)
-        if board.is_game_over():
+        """Graph 'moves by rating' of a game position: {key, ply} -> {grid, moves}."""
+        g, ply = position(await body(req))
+        fen = g.fen_at(ply)
+        if pipeline._game_over(fen):
             return web.json_response({"over": True})
-        res = await pipeline.by_rating(g.moves[:ply] + line, board.fen())
+        res = await pipeline.by_rating(g.moves[:ply], fen)
         if res is None:
             return web.json_response({"busy": True}, status=503)
         return web.json_response(res)
 
     @routes.get("/api/status")
     async def status(_):
-        return web.json_response({"derived": cfg["_derived"], "clients": len(hub.clients),
+        return web.json_response({"machine": cfg["_derived"], "clients": len(hub.clients),
                                   "games": len(tournament.games), **pipeline.status()})
 
     @routes.get("/events")

@@ -113,17 +113,6 @@ def current():
         return {}
 
 
-def advanced_block():
-    """The [advanced] part of the existing settings.toml, kept as written."""
-    if not SETTINGS.exists():
-        return ""
-    lines = SETTINGS.read_text(encoding="utf-8-sig").splitlines()
-    for i, line in enumerate(lines):
-        if re.match(r"^\s*\[advanced", line):
-            return "\n".join(lines[i:]).rstrip() + "\n"
-    return ""
-
-
 def initials(name):
     words = [w for w in re.findall(r"[A-Za-zČĆŽŠĐčćžšđ0-9]+", name) if w.lower() not in ("the", "of", "and") and not w.isdigit()]
     return "".join(w[0] for w in words)[:4].upper() or "HB"
@@ -260,7 +249,7 @@ def q(s):
     return json.dumps(str(s), ensure_ascii=False)  # a TOML basic string
 
 
-def render(v, advanced=""):
+def render(v):
     """settings.toml text from the answers."""
     lines = [MARK, "# Lines starting with # are explanations. Text goes in quotes.", "",
              "[tournament]",
@@ -272,7 +261,7 @@ def render(v, advanced=""):
              "",
              *(["[demo]",
                 "# \"on\": finished games replayed in a loop instead of Lichess broadcasts (games: the PGN, its analysis",
-                "# in <name>.pack.json.gz beside it)", "enabled = \"on\"", f"games = {q(v.get('games') or 'demo/nzc2026.pgn')}",
+                "# in <name>.v2.pack.json.gz beside it)", "enabled = \"on\"", f"games = {q(v.get('games') or 'demo/nzc2026.pgn')}",
                 ""] if v.get("demo") else
                ["[broadcasts]",
                 "# One line per group: group = \"link of its Lichess broadcast\". One broadcast for several groups:",
@@ -296,11 +285,7 @@ def render(v, advanced=""):
              "# OpenAI or Azure OpenAI address; the API key is in secrets.env, not here", f"service = {q(v['service'])}",
              "# Model (on Azure: the deployment name)", f"model = {q(v['model'])}",
              "# Most it may spend per day, in USD", f"daily_limit_usd = {v['limit']:g}",
-             "# Who watches: the AI coach writes for them", f"audience = {q(v['audience'])}",
-             "",
-             advanced.rstrip() if advanced else
-             "# [advanced]\n# Technical settings with the same names as in docs/configuration.md, for example:\n"
-             "# [advanced.stockfish]\n# nodes = 1000000"]
+             "# Who watches: the AI coach writes for them", f"audience = {q(v['audience'])}"]
     return "\n".join(lines) + "\n"
 
 
@@ -324,7 +309,7 @@ def write(path, text, mode=0o644, owner=None):
 
 
 def write_files(v, owner=None):
-    text = render(v, advanced_block())
+    text = render(v)
     C.from_settings(__import__("tomllib").loads(text))  # never write a file the program would refuse
     write(SETTINGS, text, 0o644, owner)
     say(f"Saved {SETTINGS}")

@@ -5,12 +5,14 @@ import logging
 import logging.handlers
 import os
 import sys
+import time
 from pathlib import Path
 
 import aiohttp
 from aiohttp import web
 
 from . import config as config_mod
+from . import constants as C
 from .ingest import BroadcastFollower
 from .pipeline import Pipeline
 from .server import Hub, make_app
@@ -20,15 +22,12 @@ log = logging.getLogger("humanboard")
 
 
 async def main_async(cfg):
-    from .hardware import size
-    await size(cfg)
     tournament = Tournament(cfg)
     hub = Hub(tournament)
     pipeline = Pipeline(cfg, tournament, hub.publish)
     if cfg["llm"].get("enabled"):
-        from .llm import Describer
-        pipeline.llm = Describer(cfg, tournament, hub.publish)
-        pipeline.llm.start()
+        from .llm import Coach
+        pipeline.llm = Coach(cfg)
     tasks = pipeline.start()
     app = make_app(cfg, tournament, pipeline, hub)
     runner = web.AppRunner(app, access_log=None)
@@ -36,7 +35,7 @@ async def main_async(cfg):
     site = web.TCPSite(runner, cfg["server"]["host"], cfg["server"]["port"])
     await site.start()
     log.info("serving on http://%s:%d", cfg["server"]["host"], cfg["server"]["port"])
-    headers = {"User-Agent": cfg["lichess"]["user_agent"]}
+    headers = {"User-Agent": C.USER_AGENT}
     async with aiohttp.ClientSession(headers=headers) as session:
         if cfg["demo"]["enabled"]:
             from .demo import DemoPlayer
@@ -94,7 +93,17 @@ def main():
               logging.handlers.RotatingFileHandler(log_dir / "humanboard.log", maxBytes=20_000_000, backupCount=3)):
         h.setFormatter(fmt)
         root.addHandler(h)
-    log.info("config %s; derived %s", cfg["_path"], cfg["_derived"])
+    from . import hardware
+    from .engines import kill_leftovers
+    if kill_leftovers(cfg["toby"]["path"]):  # a crashed run's Toby processes hold memory: size the machine again
+        time.sleep(2)
+        cfg["_derived"] = hardware.plan(cfg["_derived"]["device"])
+    log.info("config %s; machine %s", cfg["_path"], cfg["_derived"])
+    g = cfg["_derived"].get("gpu") or {}
+    if g.get("memory_limited"):
+        log.warning("only %d MB of the GPU's memory is free: %d Toby processes instead of %d. Close programs that "
+                    "use the GPU (games, video) and restart.", g["free_mb"], cfg["_derived"]["toby_processes"],
+                    C.TOBY_GPU_MAX)
     async def guarded():
         try:
             await main_async(cfg)

@@ -12,6 +12,8 @@ import time
 
 import aiohttp
 
+from . import constants as C
+
 log = logging.getLogger("ingest")
 
 
@@ -19,7 +21,7 @@ class BroadcastFollower:
     def __init__(self, cfg, idx, bcfg, tournament, pipeline, publish, session):
         self.cfg, self.idx, self.bcfg = cfg, idx, bcfg
         self.t, self.pipeline, self.publish, self.session = tournament, pipeline, publish, session
-        self.base = cfg["lichess"]["base_url"].rstrip("/")
+        self.base = C.LICHESS
         self.round_id = None
         self.info = {"idx": idx, "name": None, "round": None, "roundId": None, "status": "starting",
                      "group": bcfg.get("group"), "groups": list((bcfg.get("groups") or {}).keys())}
@@ -167,12 +169,10 @@ class BroadcastFollower:
         if not changed:
             return
         await self.publish("game", game_event(g, frm))
-        # current position of an ongoing game: live job; earlier positions without analysis: backfill
-        await self.pipeline.position_added(g, g.ply, live=g.result == "*", head=g.result != "*")
+        # the current position of an ongoing game is a live job; earlier positions without analysis are queued too
+        await self.pipeline.position_added(g, g.ply, live=g.result == "*")
         for p in range(g.ply - 1, -1, -1):
-            a = g.analysis.get(p)
-            if not (a and a.get("sf") and a.get("toby")):
-                await self.pipeline.position_added(g, p, live=False)
+            await self.pipeline.position_added(g, p)
 
     async def _watch_round(self, rid):
         """Completes when the broadcast's current round is no longer rid."""
@@ -213,7 +213,6 @@ class BroadcastFollower:
             if g.move_at is None or abs(g.move_at - at) > 15:
                 g.move_at = at
                 await self.publish("game", game_event(g, len(g.moves)))
-                self.pipeline.schedule_reclock(g)  # the clock is known to run from a different moment
 
 
 def game_event(g, frm):

@@ -1,6 +1,0 @@
-The viewer tapped the bar next to the board, which shows the best-play score of the position and the practical chances of a White win, draw or Black win, and wants to know why the numbers are what they are.
-
-Write 2 or 3 short sentences (at most 55 words):
-1. A verdict of at most 10 words that sums up both numbers, best of all the contrast when they disagree: "Winning on the board, but hard to play." "Equal, but Black is the one under pressure." "White is simply winning."
-2. Why the position is worth what it is with best play: the concrete reason, such as extra material, a weak or exposed king, a strong passed pawn, a piece that is trapped or very active, or a threat that cannot be stopped. If it is about equal, say what keeps it balanced.
-3. Why the practical chances look the way they do, when they differ from the best-play verdict: the rating difference, the clocks, a best move that is hard to find, a position where mistakes are easy, or one that is hard to lose.

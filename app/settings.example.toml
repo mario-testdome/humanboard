@@ -46,8 +46,3 @@ model = "gpt-6.2-sol"
 daily_limit_usd = 10
 # Who watches: the AI coach writes for them
 audience = "Many are casual players and parents following their children's games"
-
-# [advanced]
-# Technical settings with the same names as in docs/configuration.md, for example:
-# [advanced.stockfish]
-# nodes = 1000000

@@ -9,7 +9,7 @@ HumanBoard was created by **Mario Živić** for the live broadcast of [New Zagre
 | Component | Use | Licence |
 |---|---|---|
 | **Toby 2**, "Toby © Yosha Iglesias, toby.tribychess.org" ([source](https://github.com/Yosha87/Toby)) | Human-like moves, practical chances, move distributions by rating. Run as a separate, unmodified UCI program; not included here. | AGPL v3 with additional terms (section 7): keep the attribution above wherever credits are shown; no right to use the names "Toby", "The Oracle By Yosha" or "Yosha" except for that attribution. |
-| **Stockfish 19** (shipped inside the Toby package; not included here) | Evaluation and best lines | GPL v3 |
+| **Stockfish 19** (shipped inside the Toby package; not included here) | The lines the AI coach's facts are checked with | GPL v3 |
 | **chessground** 9.2.1, Lichess ([source](https://github.com/lichess-org/chessground)) | The board (`app/web/vendor/chessground`, with its LICENSE) | GPL v3 or later |
 | cburnett piece set (inside chessground's CSS), Colin M.L. Burnett | Pieces | GPL v2 or later (as listed by Lichess) |
 | **chessops** 0.15.2 ([source](https://github.com/niklasf/chessops)) | Move rules in the browser (`app/web/vendor/chessops`, with its LICENSE) | GPL v3 or later |
@@ -37,8 +37,8 @@ widget is distributed under the AGPL v3.
 store game collections. The organizer of each broadcast decides what is broadcast and with what delay.
 
 **Demo games.** `app/demo/nzc2026.pgn` holds eight games of New Zagreb Classic 2026, taken from its public Lichess
-broadcasts and chosen by its organizing team. `app/demo/nzc2026.pack.json.gz` holds their analysis by Stockfish
-and Toby and AI coach texts about them, made by this program.
+broadcasts and chosen by its organizing team. `app/demo/nzc2026.v2.pack.json.gz` holds their analysis by Toby
+and AI coach texts about them, made by this program.
 
 **AI coach.** The texts are written by a language model chosen by the operator (set in `app/settings.toml`).
 No model or key is included. Player names are not sent to the model.

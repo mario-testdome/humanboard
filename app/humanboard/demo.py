@@ -1,18 +1,15 @@
-"""Demo mode: finished games replayed in a loop, with their analysis computed in advance.
+"""Demo mode: finished games replayed in a loop, with their analysis computed in advance (for us, to get the feel of it).
 
-A demo needs no Lichess broadcast and almost no CPU, so it runs on the smallest server and works right after
-installation. Two files (settings [demo] games, default demo/nzc2026.pgn):
-  * <name>.pgn          the games: clean PGN with clocks and a Group tag per game (Round "4.2" gives board 2);
-  * <name>.pack.json.gz their analysis (Stockfish, Toby, ↑, refutations, "moves by rating" graphs), made once with
-                        python -m humanboard.demo build  (on a strong machine, ~20 min for 8 games).
-Without the pack the demo still runs and the server analyses the positions itself (slowly on a small server).
+A demo needs no Lichess broadcast and almost no CPU. Two files (settings [demo] games, default demo/nzc2026.pgn):
+  * <name>.pgn             the games: clean PGN with clocks and a Group tag per game (Round "4.2" gives board 2);
+  * <name>.v2.pack.json.gz their analysis (Toby's answers, "moves by rating" graphs, AI coach texts), made with
+                           python -m humanboard.demo build (Toby), then ai (texts; costs money).
+Without the pack the demo still runs and the server analyses the positions itself.
 
-The replay: every game is played again, a move every (time the player really took × speed) seconds, between min_s
-and max_s; the games start at different points, so some are in the opening and some in the endgame. A finished game
-stays on its final position for final_s seconds and starts again. A new position's results appear after short random
-delays (Stockfish, then Toby; the AI coach text when asked for), so the demo looks like a live server. Each position's analysis is the same dict on every
-loop, so AI coach texts written on a viewer's request are kept and paid for only once. Viewers' own lines, the AI
-coach and the move explanations work as in a tournament (computed on request, AI within its daily limit).
+The replay: every game is played again, a move every (time the player really took x speed) seconds, between DEMO_MIN_S
+and DEMO_MAX_S; the games start at different points. A finished game stays on its final position for DEMO_FINAL_S
+seconds and starts again. A new position's arrows appear after a short random delay, their colours and marks a little
+later, as on a live server. AI coach texts come from the pack only (nothing is paid for while it loops).
 """
 import argparse
 import asyncio
@@ -28,16 +25,18 @@ from pathlib import Path
 import chess
 import chess.pgn
 
+from . import constants as C
+from .features import first_view, grade
 from .ingest import game_event
 from .state import Tournament, parse_pgn_game
 
 log = logging.getLogger("demo")
-PACK_VERSION = 1
+PACK_VERSION = 2
 
 
-def pack_path(games_path):
+def pack_path(games_path, version=PACK_VERSION):
     p = Path(games_path)
-    return p.with_name(p.stem + ".pack.json.gz")
+    return p.with_name(p.stem + (f".v{version}" if version > 1 else "") + ".pack.json.gz")
 
 
 def read_games(path):
@@ -81,13 +80,13 @@ class ReplayGame:
         self.result = self.headers.get("Result", "*")
         self.store = {int(p): a for p, a in (analysis or {}).items()}  # ply -> analysis dict
         self.cur = None   # the ply shown now
-        self.got = 2      # stages of its analysis that have "arrived" (0 none, 1 Stockfish, 2 also Toby)
+        self.got = 2      # stages of its analysis that have "arrived" (0 none, 1 the arrows, 2 everything)
         self.task = None  # the delayed arrival
         self.wait = 0.0   # seconds until the next move is shown
 
     def stored(self, ply):
         a = self.store.get(ply)
-        return bool(a and a.get("fen") == self.fens[ply] and a.get("sf") and (a.get("toby") or {}).get("final", True))
+        return bool(a and a.get("fen") == self.fens[ply] and (a.get("toby") or {}).get("final"))
 
     @property
     def length(self):
@@ -135,15 +134,7 @@ class DemoPlayer:
         if pack:
             for pg in pack["games"]:
                 by_pgn[pg["pgn"].strip()] = pg.get("analysis")
-            # positions computed in advance are reused by everything that searches them again (explanations,
-            # viewers' lines that reach a game position, "moves by rating")
-            for a in (a for pg in pack["games"] for a in (pg.get("analysis") or {}).values()):
-                if a.get("sf"):
-                    pipeline.sf_cache[a["fen"]] = a["sf"]
-                ref = (a.get("toby") or {}).get("refute")
-                if ref and ref.get("sf"):
-                    pipeline.sf_cache[ref["fen"]] = ref["sf"]
-            pipeline.curves_fixed.update(pack.get("curves") or {})
+            pipeline.curves.update(pack.get("curves") or {})
         else:
             log.warning("no analysis pack next to %s: the server analyses the demo games itself "
                         "(make one with python -m humanboard.demo build)", self.dcfg["games"])
@@ -161,11 +152,11 @@ class DemoPlayer:
         """(seconds before move i is shown, how fast the mover's clock runs meanwhile). The clock runs 1 / speed
         seconds per second (10 at speed 0.1), faster or slower where the delay is cut to min_s..max_s, so it
         reaches the time the move really left on the clock."""
-        d = self.dcfg
+        speed = self.dcfg["speed"]
         s = rg.spent(i, game.base, game.inc)
         s = 30.0 if s is None else s
-        wait = min(d["max_s"], max(d["min_s"], s * d["speed"]))
-        return wait, (s / wait if s > 0 else 1.0 / d["speed"])
+        wait = min(C.DEMO_MAX_S, max(C.DEMO_MIN_S, s * speed))
+        return wait, (s / wait if s > 0 else 1.0 / speed)
 
     async def show(self, rg, ply):
         """Put game rg at ply (forward, or back to the start for a new loop) and tell the viewers. The new
@@ -181,41 +172,41 @@ class DemoPlayer:
         prev, rg.cur = rg.cur, ply
         # positions analysed live (no pack) join the store, then the game gets the store's analysis before ply
         for p, a in g.analysis.items():
-            if p not in rg.store and a.get("fen") == rg.fens[p] and a.get("sf") and (a.get("toby") or {}).get("final", True):
+            if p not in rg.store and a.get("fen") == rg.fens[p] and (a.get("toby") or {}).get("final"):
                 rg.store[p] = a
         g.analysis = {p: rg.store[p] for p in range(ply) if rg.stored(p)}
         g.move_at = time.time() if g.result == "*" else None
-        rg.wait, g.clock_rate = self.delay(rg, g, ply) if ply < rg.length else (self.dcfg["final_s"], 1.0)
+        rg.wait, g.clock_rate = self.delay(rg, g, ply) if ply < rg.length else (C.DEMO_FINAL_S, 1.0)
         g.aver += 1
         await self.publish("game", game_event(g, frm))
         if prev is not None and prev < ply and rg.got < 2 and prev in g.analysis:
-            await self.tell(g, prev, g.analysis[prev], ("sf", "toby")[rg.got:])  # it came before the next move
+            await self.tell(g, prev, g.analysis[prev])  # everything came before the next move
         if rg.stored(ply):
             rg.got = 0
             self.pipeline.held[g.key] = ply  # a viewer opening it now does not send it to the engines
             rg.task = asyncio.create_task(self.arrive(rg, g, ply, rg.store[ply]))
         else:
             rg.got = 2
-            await self.pipeline.position_added(g, ply, live=g.result == "*", head=g.result != "*")
+            await self.pipeline.position_added(g, ply, live=g.result == "*")
         return g
 
-    async def tell(self, g, ply, a, stages):
-        for stage in stages:
-            if a.get(stage):
-                await self.publish("analysis", {"key": g.key, "ply": ply, "fen": a["fen"], "stage": stage,
-                                                 "data": a[stage]})
+    async def tell(self, g, ply, a, data=None):
+        await self.publish("analysis", {"key": g.key, "ply": ply, "fen": a["fen"], "stage": "toby",
+                                         "data": data or a["toby"]})
 
     async def arrive(self, rg, g, ply, a):
-        """Stockfish's result after sf_delay seconds, Toby's toby_delay seconds later (random within the ranges)."""
+        """The arrows (Toby's first block) after DEMO_FIRST_DELAY seconds, the colours, marks and chances
+        DEMO_DEEP_DELAY seconds later (random within the ranges)."""
         try:
-            await asyncio.sleep(random.uniform(*self.dcfg["sf_delay"]))
-            g.analysis[ply] = {"fen": a["fen"], "sf": a["sf"]}
+            await asyncio.sleep(random.uniform(*C.DEMO_FIRST_DELAY))
+            first = first_view(a["toby"])
+            g.analysis[ply] = {"fen": a["fen"], "toby": first}
             rg.got = 1
-            await self.tell(g, ply, a, ("sf",))
-            await asyncio.sleep(random.uniform(*self.dcfg["toby_delay"]))
+            await self.tell(g, ply, a, first)
+            await asyncio.sleep(random.uniform(*C.DEMO_DEEP_DELAY))
             g.analysis[ply] = a
             rg.got = 2
-            await self.tell(g, ply, a, ("toby",))
+            await self.tell(g, ply, a)
         finally:
             if self.pipeline.held.get(g.key) == ply:
                 self.pipeline.held.pop(g.key, None)
@@ -223,7 +214,7 @@ class DemoPlayer:
     async def play(self, k):
         rg = self.games[k]
         n = len(self.games)
-        ply = int(rg.length * k / max(1, n)) if self.dcfg.get("stagger", True) else 0
+        ply = int(rg.length * k / max(1, n))  # the games start at different points
         while True:
             g = await self.show(rg, ply)
             if g is None:
@@ -239,30 +230,19 @@ class DemoPlayer:
 
 
 # ---- building the analysis pack ------------------------------------------------------------------------------------
-
-class _NoLLM:
-    """Stands in for the AI module while building: the pipeline then also searches the refutations of tempting
-    moves (the AI coach uses them), but no text is written."""
-
-    def status(self):
-        return None
-
-
 async def build_async(cfg, games_path, out_path):
+    """Toby's analysis of every position of the demo games and their "moves by rating" graphs, into a new pack."""
     from .pipeline import Pipeline
 
     async def publish(event, data):
         pass
 
-    cfg = dict(cfg, backfill=False, llm=dict(cfg["llm"], auto=False), stockfish=dict(cfg["stockfish"], facts="eager"))
+    cfg = dict(cfg, demo=dict(cfg["demo"], enabled=True))  # no recalculation on the clock
     t = Tournament(cfg)
-    from .hardware import size
-    await size(cfg)
     p = Pipeline(cfg, t, publish)
-    p.llm = _NoLLM()
     done = {}
 
-    def signal(g, ply):  # a position's analysis is complete (Pipeline._maybe_done)
+    def signal(g, ply):  # a position's final analysis is there
         ev = done.get((g.key, ply))
         if ev:
             ev.set()
@@ -283,7 +263,7 @@ async def build_async(cfg, games_path, out_path):
             if chess.Board(g.fens[ply]).is_game_over(claim_draw=False):
                 continue
             ev = done[(g.key, ply)] = asyncio.Event()
-            await p.position_added(g, ply, live=True)
+            await p.position_added(g, ply)
             try:
                 await asyncio.wait_for(ev.wait(), 600)
             except asyncio.TimeoutError:
@@ -303,78 +283,60 @@ async def build_async(cfg, games_path, out_path):
             c = await p.by_rating(moves, fen)
             if c:
                 curves[fen] = c
-    jobs = []
-    for rg, g in results:
-        for ply in range(rg.length + 1):
-            if not chess.Board(rg.fens[ply]).is_game_over(claim_draw=False):
-                jobs.append(curve(rg.moves[:ply], rg.fens[ply]))
-    await asyncio.gather(*jobs)
+    await asyncio.gather(*(curve(rg.moves[:ply], rg.fens[ply]) for rg, g in results for ply in range(rg.length + 1)
+                           if not chess.Board(rg.fens[ply]).is_game_over(claim_draw=False)))
     await p.stop(workers)
     pack = {"version": PACK_VERSION, "label": cfg["demo"].get("label") or "", "made": time.strftime("%Y-%m-%d"),
             "games": [], "curves": curves}
     for (group, text), (rg, g) in zip(games, results):
-        an = {}
-        for ply, a in sorted(g.analysis.items()):
-            if a.get("fen") == rg.fens[ply] and a.get("sf") and (a.get("toby") or {}).get("final", True):
-                an[str(ply)] = {k: v for k, v in a.items() if not k.startswith("llm") and k != "explain"}
+        an = {str(ply): {"fen": a["fen"], "toby": a["toby"]} for ply, a in sorted(g.analysis.items())
+              if a.get("fen") == rg.fens[ply] and (a.get("toby") or {}).get("final")}
         pack["games"].append({"group": group, "pgn": text.strip(), "analysis": an})
-    with gzip.open(out_path, "wt", encoding="utf-8", compresslevel=9) as f:
+    save(pack, out_path)
+    log.info("wrote %s (%d games, %d positions, %d graphs) in %.0f s", out_path, len(pack["games"]),
+             sum(len(x["analysis"]) for x in pack["games"]), len(curves), time.time() - t0)
+
+
+def save(pack, path):
+    with gzip.open(path, "wt", encoding="utf-8", compresslevel=9) as f:
         json.dump(pack, f, separators=(",", ":"))
-    log.info("wrote %s (%d games, %d positions, %d graphs, %.1f MB) in %.0f s", out_path, len(pack["games"]),
-             sum(len(x["analysis"]) for x in pack["games"]), len(curves), Path(out_path).stat().st_size / 1e6,
-             time.time() - t0)
 
 
-def tappable(a, ply, fcfg):
-    """The moves a viewer can tap on the board in this position (as app.js boardShapes / engineMoves draw them):
-    Toby's likeliest moves (p >= arrow_min_p, at most arrows) and the ! and !! moves, the engine's best move and
-    those within engine_close_wp of it (at most engine_max, likeliest for humans first)."""
-    from .features import PRAISE
-    t, sf = a.get("toby") or {"moves": []}, a.get("sf") or {}
-    out = [m["uci"] for m in t["moves"] if m["p"] >= fcfg["arrow_min_p"]][: fcfg["arrows"]]
-    out += [m["uci"] for m in t["moves"] if m.get("mark") in PRAISE and m["uci"] not in out]
-    lines = sf.get("lines") or ([{"uci": sf["best"], "wp": sf.get("wp")}] if sf.get("best") else [])
-    if lines:
-        white = ply % 2 == 0
-        mv = lambda l: 0.5 if l.get("wp") is None else (l["wp"] if white else 1 - l["wp"])
-        tp = lambda u: next((m["p"] for m in t["moves"] if m["uci"] == u), 0.0)
-        close = sorted((l for l in lines[1:] if mv(lines[0]) - mv(l) <= fcfg["engine_close_wp"]), key=lambda l: -tp(l["uci"]))
-        for l in ([lines[0]] + close)[: fcfg["engine_max"]]:
-            if l["uci"] not in out:
-                out.append(l["uci"])
-    return out
+TOBY_KEYS = ("moves", "wdl", "nMoves", "mine", "played", "ratings", "clocks")
+MOVE_KEYS = ("uci", "san", "p", "wdl", "es", "after", "played")
 
 
-async def add_threats(cfg, pack, engines=4):
-    """The threat search (coachfacts.threat_search, as the pipeline does for a live position) of every pack
-    position that has none yet, so the AI coach texts of an older pack get the THREAT facts too."""
-    from .coachfacts import threat_search
-    from .engines import Stockfish
-    todo = [a for pg in pack["games"] for a in pg["analysis"].values() if "threat" not in a and a.get("fen")]
-    if not todo:
-        return
-    log.info("threat searches for %d positions", len(todo))
-    t0 = time.time()
+def convert(old):
+    """A version 1 pack (made with Stockfish beside Toby) as a version 2 pack: Toby's answers (the same Toby, so the
+    same values) graded again by features.grade, without the Stockfish results; the AI coach texts are kept."""
+    new = {"version": PACK_VERSION, "label": old.get("label", ""), "made": old.get("made"), "games": [],
+           "curves": old.get("curves") or {}}
+    for pg in old["games"]:
+        an = {}
+        for ply, a in pg["analysis"].items():
+            t = a.get("toby") or {}
+            if not t.get("moves"):
+                continue
+            nt = {k: t[k] for k in TOBY_KEYS if k in t}
+            nt["moves"] = [{k: m[k] for k in MOVE_KEYS if k in m} for m in t["moves"]]
+            if nt.get("played"):
+                nt["played"] = {k: nt["played"][k] for k in MOVE_KEYS if k in nt["played"]}
+            nt["final"] = True
+            grade(nt, int(ply) % 2 == 0, int(ply))
+            b = {"fen": a["fen"], "toby": nt}
+            for k, v in a.items():
+                if k.startswith("llm") and isinstance(v, dict) and v.get("text") and v.get("source", "llm") == "llm":
+                    b[k] = {x: v[x] for x in ("text", "usd", "ms") if x in v}
+            an[ply] = b
+        new["games"].append({"group": pg["group"], "pgn": pg["pgn"], "analysis": an})
+    return new
 
-    async def run(idx, items):
-        sf = Stockfish(cfg, idx)
-        try:
-            for a in items:
-                try:
-                    a["threat"] = await threat_search(sf, a["fen"], cfg["stockfish"]["threat_nodes"])
-                except Exception as e:
-                    log.warning("threat search failed (%s)", e)
-        finally:
-            await sf.close()
-    await asyncio.gather(*(run(i, todo[i::engines]) for i in range(engines)))
-    log.info("threat searches done in %.0f s", time.time() - t0)
 
-
-async def ai_async(cfg, games_path, limit_usd, explanations, redo=False):
-    """Write the AI coach texts of every demo position (and with explanations also the texts of a tap on the bar and
-    on each arrow) in every interface language into the pack, so the demo never pays for them. Resumable: texts
-    already in the pack are kept (redo: written again); the pack is saved every 100 calls. Stops at limit_usd."""
-    from .llm import Describer, stage
+async def ai_async(cfg, games_path, limit_usd, redo=False):
+    """Write the AI coach text of every pack position (every interface language, one call each) into the pack, with
+    the Stockfish lines the live server would search for it. Resumable (texts already there are kept unless redo);
+    saved every 50 calls; stops at limit_usd."""
+    from .llm import Coach, stage
     from .pipeline import Pipeline
 
     async def publish(event, data):
@@ -382,58 +344,32 @@ async def ai_async(cfg, games_path, limit_usd, explanations, redo=False):
     pp = pack_path(games_path)
     with gzip.open(pp, "rt", encoding="utf-8") as f:
         pack = json.load(f)
-    cfg = dict(cfg, llm=dict(cfg["llm"], enabled=True, daily_cap_usd=limit_usd, explain_daily_cap_usd=limit_usd))
+    cfg = dict(cfg, llm=dict(cfg["llm"], enabled=True, daily_cap_usd=limit_usd))
     t = Tournament(cfg)
     p = Pipeline(cfg, t, publish)
-    for a in (a for pg in pack["games"] for a in pg["analysis"].values()):
-        p.sf_cache[a["fen"]] = a["sf"]
-    llm = Describer(cfg, t, publish)
+    p.start_stockfish()
+    llm = Coach(cfg)
     if not llm.key:
         sys.exit("No API key for the AI coach (app/secrets.env).")
-    workers = [asyncio.create_task(p.sf_worker(i)) for i in range(cfg["_derived"]["stockfish_instances"])] \
-        if explanations else []
-    langs = ["en"] + [l for l in cfg["_langs"] if l != "en"]
-    spent = lambda: llm.today_spent() + llm.explain_spent()
+    langs = llm.out_langs()
     sem, state = asyncio.Semaphore(6), {"n": 0, "stop": False}
     t0 = time.time()
 
-    def save():
-        with gzip.open(pp, "wt", encoding="utf-8", compresslevel=9) as f:
-            json.dump(pack, f, separators=(",", ":"))
-
-    async def one(g, ply, a, uci=None):
-        """One call writes the text in every language: the coach text (uci None) or a tap explanation."""
+    async def one(g, ply, a):
         async with sem:
-            if state["stop"]:
-                return
-            if spent() >= limit_usd:
+            if state["stop"] or not llm.available():
                 state["stop"] = True
-                log.warning("limit of $%.2f reached; stopping (run again to continue)", limit_usd)
                 return
-            if uci is None:
-                out = await llm.describe(g, ply, [], a)
-                for lang, res in out.items():
-                    if res.get("source") == "llm":
-                        a[stage(lang)] = res
-            else:
-                sf_after = None
-                if uci != "position":
-                    sf_after = await p.sf_after(g.moves[:ply] + [uci])
-                try:
-                    res = await llm.explain(g, ply, [], a, None if uci == "position" else uci, sf_after)
-                except Exception as e:
-                    log.warning("explanation failed: %s", e)
-                    return
-                if not res:
-                    return
-                for lang, text in res[0].items():
-                    a.setdefault("explain", {})[uci if lang == "en" else f"{uci}|{lang}"] = text
+            ai = await p.coach_searches(g, ply)
+            out = await llm.write(g, ply, a, ai)
+            for lang, res in (out or {}).items():
+                a[stage(lang)] = res
+            a.pop("ai", None)  # the lines are not kept in the pack
             state["n"] += 1
-            if state["n"] % 100 == 0:
-                save()
-                log.info("%d calls, $%.2f, %.0f s", state["n"], spent(), time.time() - t0)
+            if state["n"] % 50 == 0:
+                save(pack, pp)
+                log.info("%d calls, $%.2f, %.0f s", state["n"], llm.today_spent(), time.time() - t0)
 
-    await add_threats(cfg, pack)
     jobs = []
     for pg in pack["games"]:
         rg = ReplayGame(pg["group"], pg["pgn"], pg["analysis"])
@@ -441,35 +377,28 @@ async def ai_async(cfg, games_path, limit_usd, explanations, redo=False):
         g.move_at = None
         g.analysis = rg.store  # the same dicts as in the pack: texts land in the pack
         for ply, a in sorted(rg.store.items()):
-            # redo overwrites a text only when the new one is written, so a run stopped by the limit keeps the rest
             if redo or any(not a.get(stage(lang)) for lang in langs):
                 jobs.append(one(g, ply, a))
-            if explanations:
-                have = {} if redo else (a.get("explain") or {})
-                for uci in ["position"] + tappable(a, ply, cfg["features"]):
-                    if any((uci if lang == "en" else f"{uci}|{lang}") not in have for lang in langs):
-                        jobs.append(one(g, ply, a, uci))
     log.info("%d calls to make (each writes %s)", len(jobs), ", ".join(langs))
     await asyncio.gather(*jobs)
-    await p.stop(workers)
-    if llm._session is not None:
-        await llm._session.close()
-    save()
-    log.info("done: %d calls, $%.2f, %.0f s; pack %s (%.1f MB)", state["n"], spent(), time.time() - t0, pp,
-             pp.stat().st_size / 1e6)
+    if state["stop"]:
+        log.warning("limit of $%.2f reached; stopped (run again to continue)", limit_usd)
+    await p.stop([])
+    if llm.session is not None:
+        await llm.session.close()
+    save(pack, pp)
+    log.info("done: %d calls, $%.2f, %.0f s; pack %s", state["n"], llm.today_spent(), time.time() - t0, pp)
 
 
 def main():
     from . import config as config_mod
     from .__main__ import default_settings
-    ap = argparse.ArgumentParser(description="HumanBoard demo: build the analysis pack of the demo games (build), "
-                                             "then add the AI coach texts to it (ai)")
-    ap.add_argument("command", choices=["build", "ai"])
-    ap.add_argument("--config", default=default_settings(), help="settings file (engines and their settings)")
+    ap = argparse.ArgumentParser(description="HumanBoard demo pack: build (Toby's analysis of the demo games), "
+                                             "convert (from a version 1 pack), ai (the AI coach texts; costs money)")
+    ap.add_argument("command", choices=["build", "convert", "ai"])
+    ap.add_argument("--config", default=default_settings(), help="settings file")
     ap.add_argument("--games", help="demo PGN (default: [demo] games from the settings)")
-    ap.add_argument("--limit-usd", type=float, default=10.0, help="ai: stop after spending this much (default 10)")
-    ap.add_argument("--explanations", action="store_true",
-                    help="ai: also the texts of a tap on the bar and on every arrow (several times the cost)")
+    ap.add_argument("--limit-usd", type=float, default=5.0, help="ai: stop after spending this much (default 5)")
     ap.add_argument("--redo", action="store_true", help="ai: write every text again (after a prompt change)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -484,12 +413,19 @@ def main():
         sys.exit(2)
     if a.command == "build":
         asyncio.run(build_async(cfg, games, pack_path(games)))
+    elif a.command == "convert":
+        src = pack_path(games, 1)
+        with gzip.open(src, "rt", encoding="utf-8") as f:
+            old = json.load(f)
+        new = convert(old)
+        save(new, pack_path(games))
+        print(f"wrote {pack_path(games)} from {src} ({sum(len(x['analysis']) for x in new['games'])} positions)")
     else:
         if not pack_path(games).exists():
             print(f"No analysis pack yet ({pack_path(games)}): run  python -m humanboard.demo build  first",
                   file=sys.stderr)
             sys.exit(2)
-        asyncio.run(ai_async(cfg, games, a.limit_usd, a.explanations, a.redo))
+        asyncio.run(ai_async(cfg, games, a.limit_usd, a.redo))
 
 
 if __name__ == "__main__":

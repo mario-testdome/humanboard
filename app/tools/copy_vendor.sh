@@ -8,10 +8,9 @@ rm -rf "$V" && mkdir -p "$V/chessground" "$V/chessops" "$V/result"
 cp "$W/chessground/package/dist/chessground.min.js" "$V/chessground/"
 cp "$W/chessground/package/assets/"chessground.{base,brown,cburnett}.css "$V/chessground/"
 cp "$W/chessground/package/LICENSE" "$V/chessground/LICENSE"
-for f in "$W"/chessops/package/dist/*.js; do
-  # skip files that import Node-only or self-referencing package paths (not needed in the browser)
-  if grep -q "from 'fs'\|from 'chessops/" "$f"; then echo "skip $(basename "$f")"; continue; fi
-  cp "$f" "$V/chessops/"
+# only the modules web/app.js imports and what they import in turn
+for f in attacks board chess compat fen san setup squareSet types util; do
+  cp "$W/chessops/package/dist/$f.js" "$V/chessops/"
 done
 cp "$W/chessops/package/LICENSE.txt" "$V/chessops/LICENSE.txt"
 cp "$W/result/package/dist/mjs/index.mjs" "$V/result/index.mjs"

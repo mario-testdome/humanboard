@@ -1,4 +1,5 @@
-"""Engine wrappers: single-thread Stockfish (via python-chess) and unmodified Toby 2 (own async UCI loop).
+"""Engine wrappers: single-thread Stockfish (via python-chess, for the AI coach only) and unmodified Toby 2 (own async
+UCI loop).
 
 Toby is used as shipped (AGPL): "Toby (c) Yosha Iglesias, toby.tribychess.org". We only talk UCI to it.
 """
@@ -6,10 +7,13 @@ import asyncio
 import logging
 import math
 import os
+import signal
 import time
 
 import chess
 import chess.engine
+
+from . import constants as C
 
 log = logging.getLogger("engines")
 
@@ -20,8 +24,8 @@ def cp_to_wp(cp):
 
 
 class Stockfish:
-    def __init__(self, cfg, idx):
-        self.cfg, self.idx = cfg["stockfish"], idx
+    def __init__(self, path, idx):
+        self.path, self.idx = path, idx
         self.engine = self.transport = None
 
     @property
@@ -29,55 +33,49 @@ class Stockfish:
         return self.transport.get_pid() if self.transport else None
 
     async def start(self):
-        self.transport, self.engine = await chess.engine.popen_uci(self.cfg["path"])
-        await self.engine.configure({"Threads": 1, "Hash": self.cfg["hash_mb"]})
+        self.transport, self.engine = await chess.engine.popen_uci(self.path)
+        # the coach's Stockfish yields to Toby at peaks (Toby's own Stockfish children keep normal priority)
+        if hasattr(os, "setpriority"):
+            try:
+                os.setpriority(os.PRIO_PROCESS, self.transport.get_pid(), C.SF_NICE)
+            except OSError:
+                log.warning("stockfish %d: could not lower its priority", self.idx)
+        await self.engine.configure({"Threads": 1, "Hash": C.SF_HASH_MB})
 
-    async def analyse(self, moves, root=None, nodes=None, fen=None, multipv=None):
-        """root: search only these moves (uci), one line each (checking given candidate moves). fen: search this
-        position instead of the one after moves (the threat search: the side to move passing); multipv: lines."""
+    async def analyse(self, fen, root=None, nodes=None):
+        """One line from position fen: its best move, or the best line starting with root (a move, uci: checking a
+        given move)."""
         if self.engine is None:
             await self.start()
-        board = chess.Board(fen) if fen else chess.Board()
-        for u in ([] if fen else moves):
-            board.push_uci(u)
+        board = chess.Board(fen)
         t0 = time.time()
         # a fixed number of nodes on one thread from an empty hash (game=object() sends ucinewgame): the same position
-        # always gets the same result, whatever ran before; movetime_ms is only a safety cap
-        limit = chess.engine.Limit(nodes=nodes or self.cfg["nodes"], time=self.cfg["movetime_ms"] / 1000)
-        multipv = len(root) if root else int(multipv or self.cfg.get("multipv", 1))
-        root_moves = [chess.Move.from_uci(u) for u in root] if root else None
+        # always gets the same result, whatever ran before; SF_SAFETY_S is only a cap for an overloaded machine
+        limit = chess.engine.Limit(nodes=nodes or C.SF_NODES, time=C.SF_SAFETY_S)
+        root_moves = [chess.Move.from_uci(root)] if root else None
         try:
-            infos = await asyncio.wait_for(self.engine.analyse(board, limit, multipv=multipv, root_moves=root_moves,
+            infos = await asyncio.wait_for(self.engine.analyse(board, limit, multipv=1, root_moves=root_moves,
                                                                game=object()), timeout=30)
         except Exception:
             log.exception("stockfish %d failed; restarting", self.idx)
             await self.close()
             raise
         ms = (time.time() - t0) * 1000
-        if isinstance(infos, dict):
-            infos = [infos]
-        lines = []
-        for info in infos:  # best line first
-            pv = info.get("pv") or []
-            if not pv or "score" not in info:
-                continue
-            score = info["score"].white()
-            cp = score.score() if not score.is_mate() else None
-            mate = score.mate() if score.is_mate() else None
-            wp = (1.0 if mate > 0 else 0.0) if mate is not None else cp_to_wp(cp)
-            sans, b = [], board.copy()
-            for mv in pv[:10]:
-                sans.append(b.san(mv))
-                b.push(mv)
-            lines.append({"uci": pv[0].uci(), "san": sans[0], "cp": cp, "mate": mate, "wp": round(wp, 4),
-                          "pv": sans, "pvUci": [m.uci() for m in pv[:10]]})
-        top = lines[0] if lines else {"cp": 0, "mate": None, "wp": 0.5, "uci": None, "san": None, "pv": [], "pvUci": []}
-        return {
-            "cp": top["cp"], "mate": top["mate"], "wp": top["wp"], "best": top["uci"], "bestSan": top["san"],
-            "pv": top["pv"], "pvUci": top["pvUci"], "lines": lines,
-            "depth": infos[0].get("depth") if infos else None, "nodes": infos[0].get("nodes") if infos else None,
-            "ms": round(ms),
-        }
+        info = infos[0] if isinstance(infos, list) else infos
+        pv = info.get("pv") or []
+        if not pv or "score" not in info:
+            return None
+        score = info["score"].white()
+        cp = score.score() if not score.is_mate() else None
+        mate = score.mate() if score.is_mate() else None
+        wp = (1.0 if mate > 0 else 0.0) if mate is not None else cp_to_wp(cp)
+        sans, b = [], board.copy()
+        for mv in pv[:10]:
+            sans.append(b.san(mv))
+            b.push(mv)
+        # cp / mate / wp from White's point of view; pv: the line (SAN and UCI), starting with the move searched
+        return {"uci": pv[0].uci(), "san": sans[0], "cp": cp, "mate": mate, "wp": round(wp, 4), "pv": sans,
+                "pvUci": [m.uci() for m in pv[:10]], "depth": info.get("depth"), "ms": round(ms)}
 
     async def close(self):
         if self.engine:
@@ -95,14 +93,15 @@ class TobyError(Exception):
 class Toby:
     """One unmodified Toby 2 process. analyse() runs a clocked `go infinite` (unlike `go movetime` under a game clock,
     its 'final 1' block includes each move's W/D/L). With the Deepening option (on) Toby then evaluates the positions
-    after its likeliest moves and its best move and sends a second, updated final block; analyse() waits for it at
-    most deep_wait seconds and otherwise keeps the first one."""
+    after its likeliest moves and its best move and sends a second, updated final block; analyse() always waits for it
+    (at most DEEP_MAX_S, against a hang: then the first one is used)."""
 
     def __init__(self, cfg, idx):
         self.cfg, self.idx = cfg, idx
-        self.tcfg = cfg["toby"]
-        self.dev = (cfg.get("_derived") or {}).get("device", "cpu")
-        self.threads = (cfg.get("_derived") or {}).get("toby_threads") or self.tcfg.get("threads") or 3
+        d = cfg.get("_derived") or {}
+        self.path = cfg["toby"]["path"]
+        self.dev = d.get("device", "cpu")
+        self.threads = d.get("toby_threads") or 3
         self.proc = None
         self.opts = None
         self.version = None
@@ -131,10 +130,11 @@ class Toby:
     async def start(self):
         th = str(self.threads)
         env = dict(os.environ, OMP_NUM_THREADS=th, MKL_NUM_THREADS=th)
-        path = self.tcfg["path"]
+        path = self.path
         self.proc = await asyncio.create_subprocess_exec(
             path, cwd=os.path.dirname(path), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT, env=env, limit=1 << 20)
+            stderr=asyncio.subprocess.STDOUT, env=env, limit=1 << 20,
+            start_new_session=True)  # its own process group: kill() ends Toby with its Stockfish children
         await self._send("uci")
         deadline = time.time() + 60
         while True:
@@ -156,17 +156,17 @@ class Toby:
         self.opts = None
         log.info("toby %d ready (version %s, %s)", self.idx, self.version, self.dev)
 
-    async def analyse(self, game_key, moves, white, black, base, inc, wtime_s, btime_s, deep_wait=0.0, on_first=None):
+    async def analyse(self, game_key, moves, white, black, base, inc, wtime_s, btime_s, deep_wait=C.DEEP_MAX_S,
+                      on_first=None):
         """Toby's answer for the position after moves: parse_block of its final block, with "deep" (the deepened
-        block was used), "ms" (time to the answer) and "ms_first" (time to the first block). deep_wait: seconds to
-        wait for the deepened block after the first (0: take the first). on_first: awaited with the first block's
-        parse_block as soon as it is there (the pipeline shows its arrows and starts the checks meanwhile)."""
+        block was used). deep_wait: seconds to wait for the deepened block after the first (0: take the first).
+        on_first: awaited with the first block's parse_block as soon as it is there (its arrows are shown at once)."""
         if self.proc is None or self.proc.returncode is not None:
             await self.start()
         try:
             return await asyncio.wait_for(
                 self._analyse(game_key, moves, white, black, base, inc, wtime_s, btime_s, deep_wait, on_first),
-                self.tcfg["timeout_s"])
+                C.TOBY_TIMEOUT_S)
         except Exception as e:
             log.warning("toby %d failed (%s); restarting", self.idx, e)
             await self.kill()
@@ -190,7 +190,7 @@ class Toby:
         await self._send(f"go infinite wtime {int(wtime_s * 1000)} btime {int(btime_s * 1000)} "
                          f"winc {inc_ms} binc {inc_ms}")
         first = deep = cur = None
-        t_first, deadline, stopped = None, None, False
+        deadline, stopped = None, False
         try:
             while True:
                 line = await self._line(60 if deadline is None else max(0.01, deadline - time.time()))
@@ -207,12 +207,12 @@ class Toby:
                     continue
                 block, cur = parse_block(cur), None
                 if first is None:
-                    first, t_first = block, time.time()
+                    first = block
                     if deep_wait <= 0:
                         break
-                    deadline = t_first + deep_wait
+                    deadline = time.time() + deep_wait
                     if on_first is not None:
-                        await on_first(dict(first, ms=round((t_first - t0) * 1000)))
+                        await on_first(first)
                 else:
                     deep = block
                     break
@@ -226,14 +226,13 @@ class Toby:
             raise TobyError("no final block")
         res = deep or first
         res["deep"] = deep is not None
-        res["ms_first"] = round((t_first - t0) * 1000)
         res["ms"] = round((time.time() - t0) * 1000)
         return res
+
     async def curve(self, moves, elos, n=10):
         """Move distributions for a list of ratings in the position after moves (`toby level ... dist <elo>`,
         Toby's own command, ~0.2 s per rating): from the network and the move values only, without clocks or
-        the opponent, so different ratings compare like with like. Used for the graph 'moves by rating' and for
-        the AI coach's comparison with a stronger player."""
+        the opponent, so different ratings compare like with like. Used for the graph 'moves by rating'."""
         if self.proc is None or self.proc.returncode is not None:
             await self.start()
         board = chess.Board()
@@ -266,14 +265,57 @@ class Toby:
                 return out
 
     async def kill(self):
-        if self.proc and self.proc.returncode is None:
+        """End Toby and everything it started (its Stockfish children hold memory and, on a GPU, video memory)."""
+        if self.proc:
             try:
-                self.proc.kill()
-                await asyncio.wait_for(self.proc.wait(), 5)
-            except Exception:
+                os.killpg(self.proc.pid, signal.SIGKILL)  # the group outlives Toby if it exited on its own
+            except (ProcessLookupError, PermissionError):
                 pass
+            if self.proc.returncode is None:
+                try:
+                    self.proc.kill()
+                    await asyncio.wait_for(self.proc.wait(), 5)
+                except Exception:
+                    pass
         self.proc = None
         self.opts = None
+
+
+def kill_leftovers(toby_path):
+    """Kill Toby processes (and their Stockfish children) left behind by an earlier run that ended without closing
+    them: processes running a program from Toby's folder whose parent is neither a Python program (a server) nor a
+    Toby (re-parented to init or a session process). A Toby of another running server keeps its parent and is left
+    alone. Returns how many were killed (Linux only)."""
+    root = os.path.realpath(os.path.dirname(toby_path))
+
+    def exe_of(pid):
+        try:
+            return os.path.realpath(f"/proc/{pid}/exe")
+        except OSError:
+            return ""
+    n = 0
+    for _ in range(2):  # a killed Toby's Stockfish children become orphans in turn
+        for d in os.listdir("/proc") if os.path.isdir("/proc") else []:
+            if not d.isdigit():
+                continue
+            exe = exe_of(d)
+            if not exe.startswith(root + os.sep):
+                continue
+            try:
+                ppid = int(open(f"/proc/{d}/stat").read().rsplit(")", 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
+                continue
+            parent = exe_of(ppid)
+            if not (parent.startswith(root + os.sep) or "python" in os.path.basename(parent)):
+                try:
+                    os.kill(int(d), signal.SIGKILL)
+                    n += 1
+                except OSError:
+                    pass
+        time.sleep(0.5)
+    if n:
+        log.warning("killed %d Toby/Stockfish process(es) left behind by an earlier run", n)
+    return n
 
 
 def parse_block(block):
@@ -293,7 +335,6 @@ def parse_block(block):
                     d[k] = f[i + 1]
                 i += 2
             moves.append({"uci": d["uci"], "san": d.get("san"), "p": float(d.get("prob", 0)),
-                          "maia": None if d.get("maia") in (None, "-") else float(d["maia"]),
                           "wdl": d.get("wdl"), "es": None if d.get("es") in (None, "-") else float(d["es"])})
         elif line.startswith("info string toby position wdl"):
             pos_wdl = [int(f[5]), int(f[6]), int(f[7])]

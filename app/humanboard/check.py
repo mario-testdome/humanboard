@@ -5,11 +5,13 @@ import os
 import urllib.error
 import urllib.request
 
+from . import constants as C
+
 
 def engines(cfg):
     """Problems with the engine paths (empty list = fine)."""
     out = []
-    for name, path in (("Toby", cfg["toby"]["path"]), ("Stockfish", cfg["stockfish"]["path"])):
+    for name, path in (("Toby", cfg["toby"]["path"]), ("Stockfish", cfg["toby"]["stockfish"])):
         if not os.path.isfile(path):
             out.append(f"{name} was not found at {path}. Install Toby with the setup wizard (bash setup.sh) or "
                        "tools/setup_toby.sh; Stockfish comes in the same package.")
@@ -19,8 +21,7 @@ def engines(cfg):
 
 
 def _get(cfg, path):
-    req = urllib.request.Request(cfg["lichess"]["base_url"].rstrip("/") + path,
-                                 headers={"User-Agent": cfg["lichess"]["user_agent"], "Accept": "application/json"})
+    req = urllib.request.Request(C.LICHESS + path, headers={"User-Agent": C.USER_AGENT, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read().decode())
 
@@ -69,8 +70,8 @@ def ai_coach(cfg):
     name = "AZURE_OPENAI_API_KEY" if ".azure.com" in llm["url"] else "OPENAI_API_KEY"
     if not read_secret(name):
         return False, (f"AI coach: on, but there is no API key ({name} in app/secrets.env). Run the setup wizard "
-                       "again, or turn the AI coach off; without a key viewers get short template sentences.")
-    return True, f"AI coach: on ({llm['model']}, at most ${llm['daily_cap_usd'] + llm['explain_daily_cap_usd']:g} a day)"
+                       "again, or turn the AI coach off; without a key the AI coach tab says it is not available.")
+    return True, f"AI coach: on ({llm['model']}, at most ${llm['daily_cap_usd']:g} a day)"
 
 
 def run(cfg):
@@ -99,6 +100,9 @@ def run(cfg):
     ok &= good
     d = cfg["_derived"]
     gpu = f" ({d['gpu']['name']})" if d.get("gpu") else ""
-    print(f"Server: {d['cores']} cores, Toby on {d['device']}{gpu} -> {d['stockfish_instances']} Stockfish and "
-          f"{d['toby_processes']} Toby workers (before the start-up calibration)" + (f"; {d['note']}" if d.get("note") else ""))
+    print(f"Server: {d['cores']} vCPUs, Toby {'Full on the GPU' if d['device'] == 'gpu' else 'Light on the CPU'}{gpu} -> "
+          f"{d['toby_processes']} Toby processes, {d['stockfish_pool']} Stockfish for the AI coach")
+    if (d.get("gpu") or {}).get("memory_limited"):
+        print(f"WARNING  Only {d['gpu']['free_mb']} MB of the GPU's memory is free, so fewer Toby processes start. "
+              "Close programs that use the GPU (games, video, a Toby left from a crashed run) before the round.")
     return ok

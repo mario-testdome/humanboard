@@ -103,29 +103,27 @@ Players' ratings come from the games on Lichess (their FIDE ratings).
 
 ### [ai_coach]
 
-Plain-language texts about the positions, written by an AI model. They are written only when a viewer opens the
-"AI coach" tab or taps a move. Each text is written once per position and language, then shared by all viewers.
+Plain-language texts about the positions, written by an AI model. A text is written only when a viewer opens the
+"AI coach" tab of a game position; it is written once per position and language, then shared by all viewers.
 
 | Setting | Meaning |
 |---|---|
 | `enabled` | `"on"` or `"off"`. |
 | `service` | The model's API address. OpenAI: `https://api.openai.com/v1/chat/completions`. Azure OpenAI: your endpoint followed by `/openai/v1/responses` (the wizard adds that part). |
 | `model` | Model name; on Azure, the deployment name. |
-| `daily_limit_usd` | Most it may spend per day, in US dollars: half for coach texts, half for tapped moves. Past the limit, viewers get short template sentences. |
+| `daily_limit_usd` | Most it may spend per day, in US dollars. Past the limit, or when the model does not answer, viewers see "AI not available right now". |
 | `audience` | Who watches. The AI coach writes for them. |
 
 **The API key** is not in this file. It is in `app/secrets.env`, which only the program can read. The wizard
 asks for it without showing it on screen. To set it by hand, write one line in that file:
 `AZURE_OPENAI_API_KEY=...` for Azure, or `OPENAI_API_KEY=...` for OpenAI.
 
-Viewers are also limited per address: 120 coach texts and 30 tapped moves per hour. The AI model never gets player
-names.
+Viewers are also limited per address: 120 coach texts per hour. The AI model never gets player names.
 
 ### [demo]
 
-Demo mode shows finished games replayed in a loop instead of a Lichess broadcast, so the page can be shown at any
-time, on the smallest server. The wizard asks for it first ("What should this server show?"); a demo needs no
-`[broadcasts]` or `[players]`.
+Demo mode shows finished games replayed in a loop instead of a Lichess broadcast. It is for us, to get a feel for the
+page without a tournament; it runs on the smallest server. A demo needs no `[broadcasts]` or `[players]`.
 
 ```toml
 [demo]
@@ -136,122 +134,22 @@ games = "demo/nzc2026.pgn"
 | Setting | Meaning |
 |---|---|
 | `enabled` | `"on"` or `"off"`. |
-| `games` | The games, as PGN with clocks and a `[Group "A"]` tag per game, relative to the settings file. Default: eight games of New Zagreb Classic 2026. Their analysis is in the file beside it, `<name>.pack.json.gz` (see [architecture](architecture.md#demo-mode)). |
+| `games` | The games, as PGN with clocks and a `[Group "A"]` tag per game, relative to the settings file. Default: eight games of New Zagreb Classic 2026. Their analysis and AI coach texts are in the file beside it, `<name>.v2.pack.json.gz` (see [architecture](architecture.md#demo-mode)). |
 | `label` | Shown where the round would be. Default "Demo · New Zagreb Classic 2026". |
-| `speed` | A move comes after the time the player really took, times this. Default `0.1` (a 5-minute think takes 30 s); the clock of the player to move then runs 10 seconds per second. |
+| `speed` | A move comes after the time the player really took, times this (between 3 and 40 seconds). Default `0.1` (a 5-minute think takes 30 s); the clock of the player to move then runs 10 seconds per second. |
 
-Under `[advanced.demo]`: `min_s`, `max_s` (`3`, `40`: limits of the time between moves), `final_s` (`300`: how long
-a finished game stays before it starts again), `stagger` (`true`: games start at different points), and the delays
-that make the precomputed results appear as on a live server, each a `[min, max]` range in seconds: `sf_delay`
-(`[1, 2]`, Stockfish after the move), `toby_delay` (`[2, 5]`, Toby after Stockfish), `ai_delay` (`[2, 4]`, an AI
-coach text after it is asked for).
+Everything shown in the demo comes from the pack, so the loop costs nothing and computes nothing.
 
-The AI coach texts of the demo positions are in the pack, so the loop costs nothing. Explanations of tapped moves are
-written on request (viewers' own lines get Stockfish only), within `daily_limit_usd`.
+## Internal values
 
-## [advanced]
+The file holds only what an organizer decides. Everything else (the hardware split, Stockfish nodes, the thresholds of
+the marks, the number of arrows, the AI model's limits and prices, the demo's timing) is in
+`app/humanboard/constants.py`, with a comment for each value. The machine is measured at start: Toby Full on an
+NVIDIA GPU, else Toby Light on the CPU, and the numbers of Toby and Stockfish processes follow from the vCPUs (and the
+GPU's free memory); see [Processes and threads](architecture.md#processes-and-threads). The program prints what it
+chose at start and in `/api/status` (`machine`). Logs go to `app/logs/humanboard.log`.
 
-Technical settings, for people who know what they change. Everything here has a tested default; the wizard keeps
-this part of the file as it is. Settings go under the section they belong to:
-
-```toml
-[advanced.stockfish]
-nodes = 1000000
-
-[advanced.features]
-marks = [0.05, 0.10, 0.15]
-
-[advanced]
-backfill = false
-```
-
-A setting belongs to the section above it, so `backfill` goes under `[advanced]` itself, not under one of the
-`[advanced.<name>]` sections.
-
-### [advanced] (top level)
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `cores` | detect | Number of physical cores. The numbers of engine workers follow from it (see [Processes and threads](architecture.md#processes-and-threads)). Set it when a virtual server reports its cores wrongly (see `workers` in `/api/status`). |
-| `backfill` | `true` | Analyse every position of every game. `false`: only current positions, final positions and positions someone is viewing; for an undersized server. |
-| `log_dir` | `app/logs` | Folder for `humanboard.log` (20 MB per file, 3 old files kept). |
-
-### [advanced.stockfish]
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `path` | `/opt/toby/Toby/stockfish/stockfish` | The Stockfish inside the Toby package. |
-| `instances` | from the machine | Stockfish workers, one thread each: every core Toby does not need. |
-| `multipv` | `3` | Lines searched per position; moves almost as good as the best become extra blue arrows. |
-| `nodes` | `3000000` | Nodes per position, shared by all lines (about 1M per line). |
-| `movetime_ms` | `10000` | Safety cap per search. Searches are limited by `nodes`, so the same position always gets the same result; the cap only matters on an overloaded machine. |
-| `hash_mb` | `64` | Hash per worker. |
-| `check_nodes` | `1000000` | Nodes for the separate search of each move shown that is not among the position's own lines. |
-| `threat_nodes` | `300000` | Nodes for the threat search (for the AI coach). |
-
-### [advanced.toby]
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `path` | `auto` | Toby program; `auto`: the `package` from `/opt/toby-full/Toby/toby` or `~/toby-full/Toby/toby` (Full), `/opt/toby/Toby/toby` (Light). |
-| `package` | `auto` | `full` (can use an NVIDIA GPU), `light` (CPU only, smaller) or `auto`: Full when there is an NVIDIA GPU, else Light. |
-| `device` | `auto` | `auto`: the GPU when there is one and Toby can use it; `cpu`; `gpu` (refuses to start without one). |
-| `processes` | from the machine | Toby workers. |
-| `threads` | `2` on a GPU, `3` on a CPU | Network threads per Toby worker. |
-| `calibrate` | `true` | Measure this machine's speeds at start (about a minute) to size the workers and the timers; `false` uses the numbers measured on 9. 12. 2026. |
-| `timeout_s` | `30` | A Toby call taking longer is cancelled and Toby restarted. |
-| `stronger_gap` | `200` | The AI coach compares with players this many rating points stronger; `0` turns this off. |
-| `reclock_min_s`, `reclock_share` | `120`, `0.10` | The current position is computed again once the player to move has used at least this many seconds and this share of their clock, because practical chances depend on the clock. |
-
-### [advanced.timing]
-
-The time budget from a move to everything on the viewer's screen (see [Analysis of a position](architecture.md#analysis-of-a-position)).
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `total_s` | `10` | Budget at the 90th percentile. |
-| `ai_p90_s`, `margin_s` | `5.1`, `0.5` | AI coach latency (p90 of the 664 demo texts) and the stream's share. The marks are due `total_s − ai_p90_s − margin_s` after a move. |
-| `deep_wait_s` | measured | How long Toby's deepened answer is awaited after its first one (`marks − first-answer p90`, clamped to `deep_wait_min_s`..`deep_wait_max_s`, 0.5–5 s). |
-| `backlog_s` | measured | When live positions wait in Toby's queue longer than this, Toby gives its first answer only until the queue is short again. |
-| `first_p90_s`, `deep_p90_s` | `0.6`, `1.8` | Used when the calibration is off. |
-
-### [advanced.features]
-
-"Expected score" is wins plus half the draws for the player to move, in practice (Toby). A move is judged by how
-much expected score it gives away compared with the best option the player had (see
-[Move quality](architecture.md#move-quality)).
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `marks` | `[0.05, 0.10, 0.15]` | Expected score given away for ?!, ? and ??. ?! gives a yellow arrow; ? and ?? give red arrows. |
-| `praise`, `praise_min_ply` | `[0.05, 0.10]`, `12` | ! and !! for a move within `marks[0]` of the best option that scores this much more than players of this rating score in the position on average, from this half-move on. |
-| `arrows`, `arrow_min_p` | `3`, `0.02` | Human arrows: the likeliest moves with at least this probability, at most this many (plus ! and !! moves). |
-| `engine_close_wp`, `engine_max` | `0.03`, `3` | Extra engine arrows: moves within 3 % winning chances of the best, at most 3. |
-| `minefield_glow` | `0.25` | Chance of a mistake from which the red glow around the board starts. |
-| `max_moves_sent` | `8` | Most likely moves sent to the page per position. |
-| `tempting_gap` | `0.05` | A marked move that Toby's first instinct liked this much more than its final choice is called tempting (for the AI coach). |
-### [advanced.rating]
-
-`unrated_by_group`: a different rating for unrated players per group, e.g. `unrated_by_group = { A = 1900 }`.
-
-### [advanced.llm] (AI coach)
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `reasoning_effort` | `"medium"` | How long the model thinks; `"low"` is cheaper but invents details more often. |
-| `max_tokens` | `1500` | Length limit of an answer, thinking included. |
-| `timeout_s` | `20` | Seconds to wait for an answer. |
-| `usd_per_m_input`, `usd_per_m_output` | `2.0`, `10.0` | Prices per million tokens, used only to count spending against the daily limit. Set your model's prices. |
-| `auto` | `false` | `true`: write a coach text for every new position of every game, even when nobody asks. |
-| `workers` | `6` | Parallel requests when `auto` is on. |
-
-### [advanced.lichess] and [advanced.server]
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `lichess.user_agent` | `"humanboard/0.2"` | How the program introduces itself to Lichess. Keep it generic. |
-| `server.host` | `"127.0.0.1"` | Listen address; keep it local behind HTTPS. |
-| `server.trust_proxy` | on when `domain` is set | Trust the address the HTTPS proxy reports for each viewer (for the per-viewer limits). |
+An old settings file with an `[advanced]` section is refused with a message naming it: delete that section.
 
 ## Interface languages
 
@@ -272,9 +170,7 @@ The instructions for the AI model are in `app/prompts/`:
 
 | File | Use |
 |---|---|
-| `common.txt` | Audience, voice and rules shared by all prompts. `{event_name}`, `{event_kind}` and `{audience}` are filled in from the settings. |
+| `common.txt` | Audience, voice, rules and how to read the facts. `{event_name}`, `{event_kind}` and `{audience}` are filled in from the settings. |
 | `system.txt` | The coach text of a position. |
-| `explain.txt` | A tapped move. |
-| `position.txt` | A tapped bar (the position itself). |
 
 `tools/llm_try.py` tries prompt changes on the running program's positions. Changes take effect after a restart.

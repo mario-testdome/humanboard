@@ -17,7 +17,7 @@ group_label = "Open {group}"
 
 [demo]
 # "on": finished games replayed in a loop instead of Lichess broadcasts (games: the PGN, its analysis
-# in <name>.pack.json.gz beside it)
+# in <name>.v2.pack.json.gz beside it)
 enabled = "on"
 games = "demo/nzc2026.pgn"
 
@@ -32,9 +32,8 @@ embedded_in = ""
 source_code = ""
 
 [ai_coach]
-# "on" or "off". The coach texts of the demo positions are in the pack and need no key; with "on" (and a key
-# in secrets.env) a viewer's own lines and taps on arrows or the chances bar are explained live, within the
-# daily limit
+# "on" or "off". The coach texts of the demo positions are in the pack, so the demo needs no key and
+# writes nothing
 enabled = "off"
 # OpenAI or Azure OpenAI address; the API key is in secrets.env, not here
 service = ""

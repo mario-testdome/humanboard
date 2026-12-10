@@ -5,26 +5,27 @@ says: it shows **what players of this rating are likely to play** and **what the
 two players with these clocks. It was built for the New Zagreb Classic (Zagreb, Croatia) and works for any
 tournament broadcast on Lichess.
 
-For every position of every game it shows:
+For every position of every game it shows, from **Toby 2**, a human-like engine:
 
-- **Stockfish**: evaluation, best move and moves almost as good (blue arrows; tap one for its line), and a mark on
-  the bar where the Lichess engine bar would be.
-- **Toby 2**, a human-like engine:
-  - the most likely human moves with percentages, as arrows coloured green, yellow or red by how much they cost
-    in practice;
-  - the practical chances of a White win, a draw or a Black win;
-  - the chance that the player to move goes wrong now (a red glow around the board).
-- **Marks on moves** (?!, ?, ??, !): how much of the practical chances a move gives away compared with the best
-  option the player had, as their coach would see it after the game; "!" for a rarely chosen move that clearly
-  beats what players of that rating usually manage. **↑** marks the move that stronger players choose clearly more
-  often.
-- **On request**:
-  - a "moves by rating" graph showing how the choice of move changes from rating 1000 to 2800;
-  - **AI coach** texts in plain language from any OpenAI-compatible model. The facts come from the engines; the
-    language model only puts them into words.
+- the most likely human moves with percentages, as arrows (the thicker, the more often chosen), first in grey and a
+  moment later in the colour of their mark, once Toby has looked one move deeper;
+- the practical chances of a White win, a draw or a Black win;
+- the chance that the player to move goes wrong now (a red glow around the board);
+- **marks on moves**, one colour each everywhere (on the arrow, on the square after the move, in the move list):
+  ?? / ? / ?! for how much of the practical chances a move gives away compared with the best option the player had,
+  as their coach would see it after the game; ! and !! for a move that keeps the chances and scores clearly more than
+  players of that rating usually manage there; a grey arrow is a good move. Tap an arrow, or the piece that just
+  moved, for its numbers.
 
-Viewers can follow players (their games go to the top of the list) and try their own moves on the board; Stockfish analyses their line
-(Toby and the AI coach only follow the game: a human model is reliable only in positions humans reach). The interface is in English and Croatian, and each other language is one JSON file.
+On request, under the board:
+
+- a **"moves by rating"** graph showing how the choice of move changes from rating 1000 to 2800;
+- **AI coach** texts in plain language from any OpenAI-compatible model. The facts come from Toby and from a few
+  lines **Stockfish** checks for the text; the language model only puts them into words.
+
+Stockfish is not shown on the page: no evaluation, no engine lines. Viewers can follow players (their games go to the
+top of the list) and try their own moves on the board, without analysis (a human model is reliable only in positions
+humans reach). The interface is in English and Croatian, and each other language is one JSON file.
 
 ## What an organizer needs
 
@@ -32,7 +33,7 @@ Viewers can follow players (their games go to the top of the list) and try their
 |---|---|
 | Games | A **Lichess broadcast** of the tournament: one for all groups, or one per group. Any delay set on the broadcast (for example 15 minutes) is respected automatically, because HumanBoard reads the public broadcast. |
 | Server | One rented Linux server for the tournament days. With 16 cores it can follow about 40 classical games; see [How big a server](#how-big-a-server). |
-| Toby 2 | Free download from <https://toby.tribychess.org> (Linux light package, which also contains Stockfish). It is not part of this repository. |
+| Toby 2 | Free download from <https://toby.tribychess.org>: the Full package on a server with an NVIDIA GPU, else the Light package (CPU only). Both contain Stockfish. It is not part of this repository. |
 | Domain | A subdomain such as `live.example.org` pointing at the server, for HTTPS. |
 | Website | Any site that can embed an iframe (Tilda, WordPress, plain HTML). |
 | Optional | An OpenAI or Azure OpenAI API key for the AI coach, with a daily spending cap. |
@@ -42,26 +43,33 @@ Nothing has to be stored or backed up. All state lives in memory and is rebuilt 
 ### How big a server
 
 The load grows with **the number of moves played per minute**, so mainly with the number of games and their time
-control. Every new position costs about 13.5 core-seconds of CPU: Toby with its checks about 12, Stockfish about 1.6 (measured
-December 2026). The number of viewers matters little: they get results that are already computed, and the AI coach
-runs at the model provider, not on the server.
+control. Every new position is one Toby call: about 12 core-seconds on a CPU (Light), well under a second of a
+GPU (Full; measured December 2026). Stockfish runs only for AI coach texts, a few searches per text asked for. The
+number of viewers matters little: they get results that are already computed, and the AI model runs at its
+provider, not on the server.
 
-Rough guide for classical games (90+30), on **dedicated** cores (a vCPU of a shared server counts as less):
+What the program starts on a machine (it measures the machine itself; a vCPU of a shared server counts as less
+than a dedicated core):
 
-| Games broadcast | Cores | Workers the program starts (Stockfish + Toby) | RAM |
+| vCPUs | Toby processes on a CPU (Light) | on a GPU (Full, 8 GB or more) | Stockfish pool (AI coach) |
 |---|---|---|---|
-| up to 10 | 4 | 1 + 1 | 4 GB |
-| 20 | 8 | 1 + 2 | 8 GB |
-| 40 | 16 | 2 + 4 | 8 GB |
-| 80 | 32 | 4 + 9 | 16 GB |
+| 4 | 2 | 1 | 4 |
+| 8 | 2 | 3 | 8 |
+| 16 | 3 | 4 | 8 |
+| 32 | 6 | 4 | 8 |
 
-- Each row leaves about three times the steady need free. The rest goes to positions that come in bursts (fast
-  opening moves, time trouble, catching up after a restart) and to viewers' own lines (Stockfish only), of which at most 12 are
-  analysed at once.
+The Stockfish pool runs at a lower priority than Toby. Plan by physical cores: hyperthreading adds only about 17 %.
+For 40 classical games, at the worst minute (round start), even if every game's AI coach text were asked for, we measured the need at
+about 7 cores of a Ryzen 9 5950X with a GPU and about 16 without one. A balanced minimum is 8 cores of Zen 4 or
+newer, an NVIDIA RTX 3060 8 GB or newer (30xx/40xx; 50xx untested) and 32 GB RAM. A CPU-only server needs a
+desktop 16-core (Ryzen 9 7950X class) or about 64 cloud vCPUs, and should be checked with a replay first.
+
+- **Bursts** (fast opening moves, time trouble, catching up after a restart) wait in one queue, positions on
+  viewers' screens first.
 - **Faster games need more.** A rapid game (for example 15+10) produces moves about five times as fast as a
   classical one, so count it as about five games. Blitz is not a target.
 - **RAM** is about 1.5 GB per Toby worker plus 1 to 2 GB for the rest.
-- **The demo** computes almost nothing live and runs on the smallest shared server (2 vCPU, 4 GB).
+- **The demo** computes nothing live and runs on the smallest shared server (2 vCPU, 4 GB).
 
 Details and how to check the load during a test: [Choosing a server](docs/install.md#choosing-a-server).
 
@@ -81,8 +89,8 @@ everything, sets up HTTPS and prints the code to embed the page. All answers end
 `app/settings.toml`; run the wizard again to change them. Details: [docs/install.md](docs/install.md).
 
 **Demo.** Without a tournament, the wizard can set up a demo instead: eight games of New Zagreb Classic 2026
-replayed in a loop, with their analysis and AI coach texts computed in advance. It works right after installation and
-runs on the smallest server ([sizing](docs/install.md#choosing-a-server), [settings](docs/configuration.md#demo)).
+replayed in a loop, with their analysis and AI coach texts computed in advance, for getting a feel for the page. It
+works right after installation and runs on the smallest server ([sizing](docs/install.md#choosing-a-server), [settings](docs/configuration.md#demo)).
 
 **Docker.** Two images from one Dockerfile: `compose.yaml` for a tournament, `compose.demo.yaml` for the demo.
 `sudo bash deploy/docker-server.sh demo <address>` sets up a server with Docker in one command

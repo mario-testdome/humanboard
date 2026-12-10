@@ -1,12 +1,8 @@
-"""Configuration: the organizer's settings.toml merged with the defaults, plus process
-counts derived from the core count.
+"""Configuration: the organizer's settings.toml merged with the defaults, plus the machine plan (hardware.py).
 
-settings.toml has a few plain sections ([tournament], [broadcasts], [players], [website], [ai_coach]) that map onto
-the internal configuration below; [advanced] takes any internal key with the same nesting (e.g. [advanced.stockfish]
-nodes = 1000000)."""
+settings.toml has plain sections ([tournament], [broadcasts], [players], [website], [ai_coach], [demo]) that map onto
+the configuration below. Everything an organizer never changes is in constants.py."""
 import json
-import math
-import os
 import re
 import tomllib
 from pathlib import Path
@@ -26,72 +22,17 @@ DEFAULTS = {
               "language": "auto", "languages": []},
     # trust_proxy: behind our own proxy; domain / embedded_in: used by the setup wizard for HTTPS and embedding
     "server": {"host": "127.0.0.1", "port": 8080, "trust_proxy": False, "domain": "", "embedded_in": []},
-    "lichess": {"base_url": "https://lichess.org", "user_agent": "humanboard/0.2"},
     "time_control": {"base": 5400, "increment": 30},
-    "cores": None,  # vCPUs; None = detect (hardware.py splits them between Stockfish and Toby)
-    # multipv: lines searched (moves almost as good as the best one are shown too); nodes for all lines together
-    # (about 1M per line). Searches are limited by nodes (one thread, empty hash), so a position always gets the
-    # same result; movetime_ms is only a safety cap for an overloaded machine
-    "stockfish": {"path": "/opt/toby/Toby/stockfish/stockfish", "nodes": 3000000, "movetime_ms": 10000,
-                  # instances: None = from the machine (hardware.plan)
-                  "hash_mb": 64, "instances": None, "multipv": 3,
-                  # a checked move that is not among those lines gets a search of its own with this many nodes
-                  # (features.check_set)
-                  "check_nodes": 1000000,
-                  # the threat search for the AI coach: the position with the side to move passing (null move)
-                  "threat_nodes": 300000,
-                  # the facts the AI coach and the arrows' engine lines need besides the search (the checks, the
-                  # threat, the refutation): eager = for every live position, lazy = only when a position's AI text
-                  # or arrow explanation is asked for; auto = eager with a GPU, lazy on a CPU only (hardware.py)
-                  "facts": "auto"},
-    # path: "auto" = the package (full / light / auto: Full with an NVIDIA GPU, else Light) where hardware.TOBY_PATHS
-    # finds it (Toby Full can use an NVIDIA GPU, Toby Light only the CPU); device: auto / cpu / gpu; processes,
-    # threads: None = from the machine (hardware.plan); calibrate: measure this machine's speeds at start (1-2 min)
-    # to size the workers and the timers
-    "toby": {"path": "auto", "package": "auto", "device": "auto", "processes": None, "threads": None, "timeout_s": 30,
-             "calibrate": True,
-             "stronger_gap": 200,  # the AI coach (on request) compares with a player rated this much higher (0 = off)
-             # recalculate the current position when the player to move has used this much clock since the last
-             # calculation: at least reclock_min_s seconds and reclock_share of the clock they had then
-             "reclock_min_s": 120, "reclock_share": 0.10},
-    # unrated players: a fixed rating (NZC 2026 Open E: unrated players scored like ~1370 against rated ones),
-    # optionally per group, e.g. {"A": 1900}
-    "rating": {"unrated": 1400, "unrated_by_group": {}},
-    "features": {
-        # marks of moves (arrows and played moves) from Toby's practical values (features.grade): ?! ? ?? for a move
-        # giving away at least these shares of the expected score against the best option B; ! and !! for a move
-        # within marks[0] of B that scores at least praise[0] / praise[1] more than the position's average (players
-        # of this rating), from half-move praise_min_ply on
-        "marks": [0.05, 0.10, 0.15], "praise": [0.05, 0.10], "praise_min_ply": 12,
-        # arrows: the likeliest moves with p >= arrow_min_p, at most this many (plus ! and !! moves)
-        "arrows": 3, "arrow_min_p": 0.02,
-        # engine moves shown besides the best: within this much win% of it (Lichess curve), at most this many
-        "engine_close_wp": 0.03, "engine_max": 3,
-        "minefield_glow": 0.25, "max_moves_sent": 8},
-    "backfill": True,
-    # The time budget from a move to everything on the viewer's screen (Toby's first answer, the engine, the marks,
-    # an AI text asked for at once): total_s at the 90th percentile, margin_s of it for the stream. The marks must be
-    # out by marks_s = total_s - ai_p90_s - margin_s (AI coach latency measured on the 664 demo texts, 8. 12. 2026:
-    # median 2.9 s, p90 5.1 s), so Toby's deepened answer is awaited for deep_wait_s = marks_s - p90 of the first
-    # answer (clamped to deep_wait_min_s..deep_wait_max_s), and when live positions wait in the queue longer than
-    # backlog_s = marks_s - p90 of the first answer - p90 of the deepening, Toby answers with its first block only
-    # until the queue is short again. The p90s are measured at start (hardware.calibrate; numbers below: this
-    # machine, Ryzen 9 5950X + RTX 4060, 9. 12. 2026, 4 Toby processes: first answer p90 0.6 s, deepening p90 1.8 s
-    # more -> marks_s 4.4, deep_wait_s 3.8, backlog_s 2.0). Values set here win over the measured ones.
-    "timing": {"total_s": 10.0, "ai_p90_s": 5.1, "margin_s": 0.5, "deep_wait_s": None, "backlog_s": None,
-               "deep_wait_min_s": 0.5, "deep_wait_max_s": 5.0, "first_p90_s": 0.6, "deep_p90_s": 1.8},
-    "llm": {"enabled": False, "model": "gpt-6.2-sol", "url": "https://api.openai.com/v1/chat/completions",
-            "daily_cap_usd": 20, "explain_daily_cap_usd": 5, "usd_per_m_input": 2.0, "usd_per_m_output": 10.0,
-            "workers": 6, "timeout_s": 20, "reasoning_effort": "medium", "max_tokens": 1500, "auto": False},
+    # unrated players: a fixed rating (NZC 2026 Open E: unrated players scored like ~1370 against rated ones)
+    "rating": {"unrated": 1400},
+    # the AI coach (an OpenAI-compatible service: Responses API, Chat Completions or Azure OpenAI v1)
+    "llm": {"enabled": False, "model": "gpt-6.2-sol",
+            "url": "https://api.openai.com/v1/chat/completions", "daily_cap_usd": 10},
     "log_dir": None,
     # demo mode (humanboard/demo.py): finished games replayed in a loop instead of Lichess broadcasts. games: the
-    # PGN (relative to the settings file), its analysis in <name>.pack.json.gz beside it; label: shown as the round;
-    # a move every (time really taken x speed) seconds, between min_s and max_s; a finished game restarts after final_s.
-    # The pack's results are shown after delays like a live server's (seconds, random in [min, max]): Stockfish
-    # sf_delay after the move, Toby toby_delay after Stockfish, an AI coach text ai_delay after it is asked for
-    "demo": {"enabled": False, "games": "demo/nzc2026.pgn", "label": "Demo · New Zagreb Classic 2026",
-             "speed": 0.1, "min_s": 3, "max_s": 40, "final_s": 300, "stagger": True,
-             "sf_delay": [1, 2], "toby_delay": [2, 5], "ai_delay": [2, 4]},
+    # PGN (relative to the settings file), its analysis in a pack beside it (demo.pack_path); label: shown as the
+    # round; speed: a move every (time really taken x speed) seconds
+    "demo": {"enabled": False, "games": "demo/nzc2026.pgn", "label": "Demo · New Zagreb Classic 2026", "speed": 0.1},
 }
 
 DEFAULT_SETTINGS = "settings.toml"
@@ -197,7 +138,6 @@ SECTIONS = {
     "website": {"language", "languages", "domain", "embedded_in", "source_code", "port"},
     "ai_coach": {"enabled", "service", "model", "daily_limit_usd", "audience"},
     "demo": {"enabled", "games", "label", "speed"},
-    "advanced": None,  # internal keys
 }
 
 
@@ -269,7 +209,7 @@ def from_settings(doc):
         llm["model"] = str(ai["model"]).strip()
     if "daily_limit_usd" in ai:
         total = float(ai["daily_limit_usd"])
-        llm["daily_cap_usd"] = llm["explain_daily_cap_usd"] = round(total / 2, 2)  # coach texts / tapped moves
+        llm["daily_cap_usd"] = total
     if llm:
         cfg["llm"] = llm
     dm, demo = doc.get("demo", {}), {}
@@ -285,11 +225,7 @@ def from_settings(doc):
             raise SettingsError(f'[demo] speed should be a number such as 0.1, not "{dm["speed"]}".')
     if demo:
         cfg["demo"] = demo
-    adv = doc.get("advanced", {})
-    for k in adv:
-        if k not in DEFAULTS:
-            raise SettingsError(f'Unknown setting "{k}" in [advanced]. Possible: {", ".join(sorted(DEFAULTS))}.')
-    return _merge(cfg, adv)
+    return cfg
 
 
 def read_file(path):
@@ -304,9 +240,6 @@ def read_file(path):
     except tomllib.TOMLDecodeError as e:
         raise SettingsError(f"{p.name}: {e}. Check quotes around text and that each setting is on its own line.")
     return from_settings(doc)
-
-
-physical_cores = hardware.physical_cores  # kept for older imports
 
 
 def languages():
@@ -333,13 +266,9 @@ def load(path: str, need_source=True) -> dict:
     elif need_source and not cfg["broadcasts"]:
         raise SettingsError("No Lichess broadcast is set: add the links under [broadcasts] "
                             '(or turn on the demo: [demo] enabled = "on").')
-    if cfg["toby"]["path"] in (None, "", "auto"):
-        cfg["toby"]["path"] = hardware.find_toby(cfg["toby"]["package"], cfg["toby"]["device"])
-    try:
-        cfg["_derived"] = hardware.plan(cfg)
-    except ValueError as e:
-        raise SettingsError(str(e))
-    cfg["_derived"].update(hardware.timers(cfg))
+    path_t, dev = hardware.find_toby()
+    cfg["toby"] = {"path": path_t, "stockfish": hardware.stockfish_path(path_t)}
+    cfg["_derived"] = hardware.plan(dev)
     cfg["_path"] = str(Path(path).resolve())
     names, llm = languages()
     ev = cfg["event"]
