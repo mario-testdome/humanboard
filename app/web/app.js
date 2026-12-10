@@ -503,10 +503,13 @@ function renderMoves(f, ply) {
 
 /* ---------- board (Lichess' chessground) ---------- */
 // Arrows, labels, last-move and check highlights are chessground's own, so the board looks and behaves as on
-// Lichess. Arrows (Toby): width by probability; with Toby's first answer in a neutral colour, with the deepened one
+// Lichess. Arrows (Toby): width by probability; with Toby's first answer see-through grey, with the deepened one
 // coloured by the move's mark (grey without one) and the mark as a badge on the arrow.
+// The first answer's arrows (the deepened one is on its way) are the "good" grey at 35 % opacity: they "light up"
+// when it comes, so a waiting arrow is not taken for a finished grey ("good") one.
 const BRUSHES = Object.fromEntries(["blunder", "mistake", "inaccuracy", "good", "very_good", "excellent", "first"]
-  .map((k, i) => [k, { key: "hb" + i, color: MCOL[k], opacity: 1, lineWidth: 10 }]));
+  .map((k, i) => [k, k === "first" ? { key: "hb" + i, color: MCOL.good, opacity: 0.35, lineWidth: 10 }
+    : { key: "hb" + i, color: MCOL[k], opacity: 1, lineWidth: 10 }]));
 let cg = null, cgSig = "", cgShapeSig = "", cgKey = null, lastUserMove = 0;
 
 const position = (fen) => Chess.fromSetup(parseFen(fen).unwrap()).unwrap();
@@ -541,12 +544,8 @@ function boardShapes(a, lastUci, tag) {
     const focus = G.tab === "rating" && BYR.fen === G.curFen && BYR.focus;
     if (focus) shown = [all.find((m) => m.uci === focus) || { uci: focus, p: 0.25, only: true }];
     for (const m of [...shown].sort((x, y) => y.p - x.p)) {  // thinner arrows drawn last, on top
-      // a move Toby does not list here: a thin dotted grey arrow, no tap
-      if (m.only) { G.dashed.push({ uci: m.uci, only: true }); continue; }
-      // Toby's first answer (the deepened one is on its way): dashed arrows in their final widths, so a waiting
-      // arrow is not taken for a grey "good" one
-      if (!fin) { G.dashed.push({ uci: m.uci, w: humanWidth(m.p) }); G.arrowData.push({ uci: m.uci, m }); continue; }
-      const brush = MARK[m.mark] ? m.mark : "good";
+      if (m.only) { G.dashed.push(m.uci); continue; }  // a move Toby does not list here: a dashed grey arrow, no tap
+      const brush = !fin ? "first" : MARK[m.mark] ? m.mark : "good";
       const s = { orig: m.uci.slice(0, 2), dest: m.uci.slice(2, 4), brush, modifiers: { lineWidth: humanWidth(m.p) } };
       if (fin && MARK[m.mark]) s.label = { text: MARK[m.mark], fill: MCOL[m.mark] };
       shapes.push(s);
@@ -574,26 +573,21 @@ function dashedOnTop() {
   top.setAttribute("viewBox", shapes.getAttribute("viewBox") || "-4 -4 8 8");
   const flip = !!cg && cg.state.orientation === "black";
   const dashed = G.dashed || [];
-  const sig = flip + "|" + dashed.map((d) => d.uci + (d.only ? "o" : d.w)).join();
+  const sig = flip + "|" + dashed.join();
   if (top.dataset.sig === sig) return;
   top.dataset.sig = sig;
-  top.innerHTML = [...dashed].sort((x, y) => (y.w || 0) - (x.w || 0)).map((d) => dashedSvg(d, flip)).join("");
+  top.innerHTML = dashed.map((u) => dashedSvg(u, flip)).join("");
 }
-// Arrows drawn here rather than by chessground (which has no dashed lines):
-// - Toby's first answer, while the deepened one is computed: dashed, in the width the arrow will have (w, 1/64 of a
-//   square as chessground's lineWidth), in the "waiting" grey;
-// - a move Toby does not list (a viewer's own pick in the "by rating" graph): thin and dotted.
-function dashedSvg(d, flip) {
-  const { uci } = d;
+// A move Toby does not list (a viewer's own pick in the "by rating" graph): a dashed grey arrow, so it is not taken
+// for a grey "good" arrow.
+function dashedSvg(uci, flip) {
   const [x1, y1] = sqXY(uci.slice(0, 2), flip), [x2, y2] = sqXY(uci.slice(2, 4), flip);
   const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len, nx = -uy, ny = ux;
-  const lw = d.only ? 0.1 : d.w / 64, hl = d.only ? 0.36 : lw * 2.2, hw = d.only ? 0.24 : lw * 1.8, T = len - 0.1;
-  const dash = d.only ? `stroke-dasharray=".01 .17" stroke-linecap="round"` : `stroke-dasharray="${(lw * 1.6).toFixed(3)} ${(lw * 1.1).toFixed(3)}"`;
-  const col = d.only ? MCOL.good : MCOL.first;
+  const lw = 0.16, hl = 0.42, hw = 0.3, T = len - 0.1;
   const at = (s, n) => `${(x1 + ux * s + nx * n).toFixed(3)},${(y1 + uy * s + ny * n).toFixed(3)}`;
-  return `<g opacity="${d.only ? ".75" : ".9"}"><line x1="${x1}" y1="${y1}" x2="${(x1 + ux * (T - hl)).toFixed(3)}" y2="${(y1 + uy * (T - hl)).toFixed(3)}" ` +
-    `stroke="${col}" stroke-width="${lw.toFixed(3)}" ${dash}/>` +
-    `<polygon points="${[at(T, 0), at(T - hl, hw), at(T - hl, -hw)].join(" ")}" fill="${col}"/></g>`;
+  return `<g opacity=".75"><line x1="${x1}" y1="${y1}" x2="${(x1 + ux * (T - hl)).toFixed(3)}" y2="${(y1 + uy * (T - hl)).toFixed(3)}" ` +
+    `stroke="${MCOL.good}" stroke-width="${lw}" stroke-dasharray=".22 .16"/>` +
+    `<polygon points="${[at(T, 0), at(T - hl, hw), at(T - hl, -hw)].join(" ")}" fill="${MCOL.good}"/></g>`;
 }
 function sqXY(sq, flip) {
   const f = sq.charCodeAt(0) - 97, r = +sq[1] - 1;
