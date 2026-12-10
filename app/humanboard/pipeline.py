@@ -76,6 +76,7 @@ class Pipeline:
         self.wanted = {}    # (game key, ply) -> when the AI coach asked for it (served first)
         self.held = {}      # game key -> ply whose analysis the demo is about to show (not sent to Toby)
         self.llm = None     # the AI coach (llm.Coach) when it is on
+        self.demo_entry = None  # demo: (game, ply, fen) -> the position's entry in the demo pack, or None
         self.on_done = None  # called with (game, ply) when a position's final analysis is there (demo pack builder)
         self.stats = collections.Counter()
         self.lat = collections.defaultdict(lambda: collections.deque(maxlen=2000))  # seconds, see status()

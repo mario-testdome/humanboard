@@ -139,7 +139,9 @@ class DemoPlayer:
             log.warning("no analysis pack next to %s: the server analyses the demo games itself "
                         "(make one with python -m humanboard.demo build)", self.dcfg["games"])
         self.games = [ReplayGame(g, text, by_pgn.get(text.strip())) for g, text in games]
-        missing = sum(1 for g in self.games if not g.store)
+        self.by_key = {}  # game key -> ReplayGame
+        pipeline.demo_entry = self.entry
+        missing =sum(1 for g in self.games if not g.store)
         if pack and missing:
             log.warning("%d demo game(s) are not in the analysis pack (the PGN changed?): analysed live", missing)
         self.bcfg = {"group": None}
@@ -165,6 +167,7 @@ class DemoPlayer:
         if res is None:
             return None
         g, frm, changed = res
+        self.by_key[g.key] = rg
         if rg.task:
             rg.task.cancel()
             rg.task = None
@@ -189,6 +192,12 @@ class DemoPlayer:
             rg.got = 2
             await self.pipeline.position_added(g, ply, live=g.result == "*")
         return g
+
+    def entry(self, g, ply, fen):
+        """Position ply's entry in the pack (its AI coach texts), or None."""
+        rg = self.by_key.get(g.key)
+        a = rg.store.get(ply) if rg else None
+        return a if a and a.get("fen") == fen else None
 
     async def tell(self, g, ply, a, data=None):
         await self.publish("analysis", {"key": g.key, "ply": ply, "fen": a["fen"], "stage": "toby",

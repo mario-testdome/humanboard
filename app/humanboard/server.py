@@ -220,9 +220,13 @@ def make_app(cfg, tournament, pipeline, hub):
         if a and a.get("fen") == fen and a.get(st):
             return web.json_response(a[st])
         if demo:
-            if a and a.get("fen") == fen and a.get("llm"):  # the pack's English text when it has no translation
+            # the pack's entry, also while the position's analysis is still "arriving" (grey arrows) on the page
+            p = pipeline.demo_entry(g, ply, fen) if pipeline.demo_entry else None
+            p = p or (a if a and a.get("fen") == fen else None)
+            res = p and (p.get(st) or p.get("llm"))  # the English text when the pack has no translation
+            if res:
                 await asyncio.sleep(random.uniform(*C.DEMO_AI_DELAY))
-                return web.json_response(a["llm"])
+                return web.json_response(res)
             return web.json_response({"off": True}, status=503)
         llm = pipeline.llm
         if llm is None or not llm.available():
