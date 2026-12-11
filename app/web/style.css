@@ -135,7 +135,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .ai-body { min-height: 68px; }
 .ai-note { margin: 0; font-size: 14px; color: var(--muted); }
 .ai-tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--red); }
-.ai-when { font-size: 12px; color: var(--muted); }
+/* always on its own row under the tabs (flex-basis 100% in the wrapping .ai-head), whatever the width or language */
+.ai-when { flex-basis: 100%; font-size: 12px; color: var(--muted); }
 /* the last move's mark above the coach text: a colored banner for ??, ? and !, a quiet tag for ?! */
 .ai-flag { display: inline-block; margin-bottom: 6px; padding: 3px 10px; border-radius: 4px; font-size: 14px;
   font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #fff; }
