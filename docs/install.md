@@ -55,6 +55,12 @@ one without. You need about 30 minutes, most of it waiting for downloads.
 different), or edit `app/settings.toml` ([settings](configuration.md)). Then run `sudo bash deploy/docker-server.sh`
 again to apply them.
 
+**On Windows** (a desktop with Docker Desktop and its WSL2 backend), run the same script from WSL as root:
+`wsl -d Ubuntu-24.04 -u root -- bash /mnt/c/<path>/humanboard/deploy/docker-server.sh`. Docker Desktop passes an
+NVIDIA GPU into the container by itself, so the script installs nothing; without an address the page is at
+`http://localhost`. Docker Desktop must be running (Settings → General → start it when you sign in) and reachable
+from the distro (Settings → Resources → WSL integration).
+
 **Address and embedding.** The script takes the page's address and the embedding website from the settings
 (`domain`, `embedded_in`), or from its arguments: `sudo bash deploy/docker-server.sh tournament live.example.org
 https://example.org`. Without an address the page is served over plain HTTP at the server's IP address.

@@ -11,6 +11,9 @@
 # It installs Docker if needed and, on a machine with an NVIDIA GPU, the NVIDIA Container Toolkit, so that Toby Full
 # runs on the GPU (compose.gpu.yaml); without a GPU Toby Light runs on the CPU. HUMANBOARD_GPU=off forces the CPU.
 # Toby 2 is downloaded on the first start (Light about 700 MB, Full about 3.7 GB).
+# Windows with Docker Desktop (WSL2 backend): run it from WSL as root, e.g.
+#   wsl -d Ubuntu-24.04 -u root -- bash /mnt/c/.../humanboard/deploy/docker-server.sh
+# Docker Desktop passes an NVIDIA GPU through by itself; the page is then at http://localhost.
 set -euo pipefail
 MODE="${1:-}"
 ADDRESS="${2:-}"
@@ -22,7 +25,16 @@ case "$MODE" in
   *) echo "usage: sudo bash deploy/docker-server.sh [demo|tournament] [ADDRESS] [WEBSITE]"; exit 1 ;;
 esac
 
-if ! docker compose version >/dev/null 2>&1; then
+# Windows (WSL): Docker Desktop provides Docker and the GPU pass-through; nothing is installed here
+DESKTOP=""
+grep -qi microsoft /proc/version 2>/dev/null && DESKTOP=1
+if [ -n "$DESKTOP" ]; then
+  if [ "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" != "Docker Desktop" ]; then
+    echo "Docker Desktop is not reachable from this WSL distro. Start Docker Desktop and turn on"
+    echo "Settings > Resources > WSL integration for this distro, then run this again."
+    exit 1
+  fi
+elif ! docker compose version >/dev/null 2>&1; then
   echo "== Installing Docker"
   apt-get update -q
   apt-get install -y -q docker.io docker-compose-v2
@@ -70,7 +82,9 @@ fi
 
 if [ "${HUMANBOARD_GPU:-}" != off ] && command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
   echo "== NVIDIA GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"
-  if ! command -v nvidia-ctk >/dev/null; then
+  if [ -n "$DESKTOP" ]; then
+    :  # Docker Desktop passes the GPU through by itself
+  elif ! command -v nvidia-ctk >/dev/null; then
     echo "== Installing the NVIDIA Container Toolkit (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)"
     apt-get install -y -q curl gpg
     curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
@@ -81,7 +95,7 @@ if [ "${HUMANBOARD_GPU:-}" != off ] && command -v nvidia-smi >/dev/null && nvidi
     apt-get update -q
     apt-get install -y -q nvidia-container-toolkit
   fi
-  if ! docker info 2>/dev/null | grep -qi 'runtimes:.*nvidia'; then
+  if [ -z "$DESKTOP" ] && ! docker info 2>/dev/null | grep -qi 'runtimes:.*nvidia'; then
     nvidia-ctk runtime configure --runtime=docker
     systemctl restart docker
   fi
@@ -90,7 +104,7 @@ else
   echo "== No NVIDIA GPU in use: Toby Light on the CPU"
 fi
 
-if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+if [ -z "$DESKTOP" ] && command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ufw allow 80/tcp && ufw allow 443/tcp
 fi
 
@@ -99,6 +113,7 @@ docker compose "${FILES[@]}" up -d --build
 docker compose "${FILES[@]}" logs toby | tail -3
 echo
 PAGE="http://<IP address of this server>"
+[ -n "$DESKTOP" ] && PAGE="http://localhost"
 [ -n "$ADDRESS" ] && PAGE="https://$ADDRESS"
 echo "Done. The page: $PAGE"
 if [ -n "$ADDRESS" ]; then
