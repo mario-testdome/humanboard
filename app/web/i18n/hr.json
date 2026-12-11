@@ -9,6 +9,7 @@
   "finished": "završeno",
   "searchPlayer": "Traži igrača",
   "rounds": "Kola",
+  "roundN": "{n}. kolo",
   "startsToday": "počinje danas u {t}",
   "startsTomorrow": "počinje sutra u {t}",
   "startsOn": "počinje {d} u {t}",

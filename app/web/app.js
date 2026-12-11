@@ -387,6 +387,10 @@ function startsText(ms) {
   if (diff === 1) return tx("startsTomorrow", { t });
   return tx("startsOn", { d: d.toLocaleDateString(loc, { weekday: "short", day: "numeric", month: "short" }), t });
 }
+// "Round 3" from Lichess (or our default) in the interface language ("3. kolo"); other names stay as they are
+function roundName(r) {
+  return /^\s*round\s*\d+\s*$/i.test(r.name || "") || !r.name ? tx("roundN", { n: r.n }) : r.name;
+}
 function roundState(r) {
   return r.status === "live" ? tx("live") : r.status === "finished" ? tx("finished") : "";
 }
@@ -397,8 +401,8 @@ function renderRounds() {
     const rd = G.rounds.find((r) => r.n === G.round);
     if (rd) list.unshift(rd);
   }
-  const label = (r) => [r.name, roundState(r)].filter(Boolean).join(" · ");
-  const opts = (next ? [`<option disabled>${esc(next.name + " · " + startsText(next.startsAt))}</option>`] : [])
+  const label = (r) => [roundName(r), roundState(r)].filter(Boolean).join(" · ");
+  const opts = (next ? [`<option disabled>${esc(roundName(next) + " · " + startsText(next.startsAt))}</option>`] : [])
     .concat(list.map((r) => `<option value="${r.n}"${r.n === G.round ? " selected" : ""}>${esc(label(r))}</option>`))
     .join("");
   const sel = $("round-pick");
