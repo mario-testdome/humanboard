@@ -52,9 +52,9 @@ def test_upsert_without_board_number_keys_by_lichess_id():
 def test_rating_change_drops_human_analysis():
     t = tournament()
     g, _, _ = t.upsert(0, {"group": "A"}, pgn(["e2e4"]))
-    g.analysis[1] = {"fen": g.fens[1], "toby": {"wdl": [0.3, 0.4, 0.3]}, "llm": {"text": "x"}}
+    g.analysis[1] = {"fen": g.fens[1], "toby": {"wdl": [0.3, 0.4, 0.3]}, "coach": {"text": "x"}}
     t.upsert(0, {"group": "A"}, pgn(["e2e4"], white_elo="2050"))
-    assert "toby" not in g.analysis[1] and "llm" not in g.analysis[1]
+    assert "toby" not in g.analysis[1] and "coach" not in g.analysis[1]
 
 
 def test_overview_row_has_the_chances_only():

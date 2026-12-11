@@ -135,7 +135,7 @@ games = "demo/nzc2026.pgn"
 | Setting | Meaning |
 |---|---|
 | `enabled` | `"on"` or `"off"`. |
-| `games` | The games, as PGN with clocks and a `[Group "A"]` tag per game, relative to the settings file. Default: eight games of New Zagreb Classic 2026. Their analysis and AI coach texts are in the file beside it, `<name>.v2.pack.json.gz` (see [architecture](architecture.md#demo-mode)). |
+| `games` | The games, as PGN with clocks and a `[Group "A"]` tag per game, relative to the settings file. Default: eight games of New Zagreb Classic 2026. Their analysis and AI coach texts are in the file beside it, `<name>.v3.pack.json.gz` (see [architecture](architecture.md#demo-mode)). |
 | `label` | Shown where the round would be. Default "Demo · New Zagreb Classic 2026". |
 | `speed` | A move comes after the time the player really took, times this (between 3 and 40 seconds). Default `0.1` (a 5-minute think takes 30 s); the clock of the player to move then runs 10 seconds per second. |
 
@@ -160,7 +160,7 @@ Each file `app/web/i18n/<code>.json` is one language; the page offers every file
 | Key | Meaning |
 |---|---|
 | `_name` | Label in the language switch. |
-| `_llm` | Language the AI texts are written in. |
+| `_ai_language` | Language the AI texts are written in. |
 | `_pieces` | Piece letters in this language (K, Q, R, B, N order). |
 
 Missing texts fall back to English (`en.json`). To add a language, copy `en.json`, translate the values and restart.
@@ -174,5 +174,5 @@ The instructions for the AI model are in `app/prompts/`:
 | `common.txt` | Audience, voice, rules and how to read the facts. `{event_name}`, `{event_kind}` and `{audience}` are filled in from the settings. |
 | `system.txt` | The coach text of a position. |
 
-`tools/llm_try.py` tries prompt changes on positions of the demo pack, without a running server. The program reads
+`tools/coach_try.py` tries prompt changes on positions of the demo pack, without a running server. The program reads
 the prompts at start, so changes take effect after a restart.

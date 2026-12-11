@@ -63,11 +63,11 @@ def test_very_good_and_excellent_from_the_gain_over_the_average():
 
 # ---- the queue and the Toby worker ---------------------------------------------------------------------------------
 def test_queue_order_is_decided_when_a_worker_takes_a_job():
-    from humanboard.analysis import Pipeline
+    from humanboard.analysis import Analyser
 
     async def go():
         t = tournament()
-        p = Pipeline(t.cfg, t, None)
+        p = Analyser(t.cfg, t, None)
         a, _, _ = t.upsert(0, {"group": "A"}, pgn(["e2e4", "e7e5", "g1f3"], board="1.1", gid="ga"))
         b, _, _ = t.upsert(0, {"group": "A"}, pgn(["d2d4", "d7d5", "c2c4", "e7e6"], board="1.2", gid="gb"))
         for ply in range(5):
@@ -84,9 +84,9 @@ def test_queue_order_is_decided_when_a_worker_takes_a_job():
 
 
 def test_queue_ranks():
-    from humanboard.analysis import Pipeline
+    from humanboard.analysis import Analyser
     t = tournament()
-    p = Pipeline(t.cfg, t, None)
+    p = Analyser(t.cfg, t, None)
     g, _, _ = t.upsert(0, {"group": "A"}, pgn(["e2e4", "e7e5", "g1f3", "b8c6"], board="1.1", gid="ga"))
     job = lambda ply: {"key": g.key, "ply": ply, "fen": g.fens[ply]}
     assert p._rank(job(4)) == (1,) and p._rank(job(1)) == (3,)   # the current position / nobody looks
@@ -107,7 +107,7 @@ def test_toby_worker_shows_the_arrows_first_then_marks_and_chances(monkeypatch):
 
     async def go():
         t = tournament()
-        p = P.Pipeline(t.cfg, t, publish)
+        p = P.Analyser(t.cfg, t, publish)
         g, _, _ = t.upsert(0, {"group": "A"}, pgn([]))
         g.move_at = None
         await p.position_added(g, 0, live=True)
@@ -125,11 +125,11 @@ def test_toby_worker_shows_the_arrows_first_then_marks_and_chances(monkeypatch):
 
 
 def test_played_move_is_graded_like_its_arrow():
-    from humanboard.analysis import Pipeline
+    from humanboard.analysis import Analyser
 
     def go(played, next_wdl=(0.2, 0.3, 0.5)):
         t = tournament()
-        p = Pipeline(t.cfg, t, None)
+        p = Analyser(t.cfg, t, None)
         g, _, _ = t.upsert(0, {"group": "A"}, pgn([played, "e7e5"]))
         res = toby_summary(parse_block(BLOCK), white_to_move=True, ply=0)
         res["final"] = True
@@ -247,9 +247,9 @@ def test_toby_package_follows_the_gpu(monkeypatch):
 
 
 def test_recalculation_on_the_clock():
-    from humanboard.analysis import Pipeline
+    from humanboard.analysis import Analyser
     t = tournament()
-    p = Pipeline(t.cfg, t, None)
+    p = Analyser(t.cfg, t, None)
     g, _, _ = t.upsert(0, {"group": "A"}, pgn(["e2e4"]))  # black to move, 1:29:00 + 30 s on its clock
     g.analysis[1] = {"fen": g.fens[1], "toby": {"final": True, "clocks": [5370, 5370], "wdl": [0.3, 0.4, 0.3]}}
     g.move_at = time.time() - 300   # 300 s used: under 10 % of 5370
@@ -261,7 +261,7 @@ def test_recalculation_on_the_clock():
 
 
 def test_moves_by_rating_is_computed_once_for_viewers_asking_together():
-    from humanboard.analysis import Pipeline
+    from humanboard.analysis import Analyser
 
     class CurveToby:
         calls = 0
@@ -273,7 +273,7 @@ def test_moves_by_rating_is_computed_once_for_viewers_asking_together():
 
     async def go():
         t = tournament()
-        p = Pipeline(t.cfg, t, None)
+        p = Analyser(t.cfg, t, None)
         fen = chess.Board().fen()
         asks = [asyncio.create_task(p.by_rating([], fen)) for _ in range(3)]
         await asyncio.sleep(0.01)

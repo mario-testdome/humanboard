@@ -3,9 +3,9 @@ call per position, as on a live server. Prints each text with its times and cost
 file, so two models (or two prompt versions) can be compared on the same positions. Costs money: stops at --limit-usd.
 
 Usage (from app/):
-  .venv/bin/python tools/llm_try.py --n 20 --out /tmp/sol.jsonl
-  .venv/bin/python tools/llm_try.py --n 20 --model gpt-6-luna --out /tmp/luna.jsonl
-  .venv/bin/python tools/llm_try.py --positions 0:27,3:24 --out /tmp/new.jsonl   (game index:half-move)
+  .venv/bin/python tools/coach_try.py --n 20 --out /tmp/sol.jsonl
+  .venv/bin/python tools/coach_try.py --n 20 --model gpt-6-luna --out /tmp/luna.jsonl
+  .venv/bin/python tools/coach_try.py --positions 0:27,3:24 --out /tmp/new.jsonl   (game index:half-move)
 """
 import argparse
 import asyncio
@@ -21,7 +21,7 @@ from humanboard import config as config_mod  # noqa: E402
 from humanboard.demo import ReplayGame, pack_path  # noqa: E402
 from humanboard.coach_brief import brief_text  # noqa: E402
 from humanboard.coach import Coach  # noqa: E402
-from humanboard.analysis import Pipeline  # noqa: E402
+from humanboard.analysis import Analyser  # noqa: E402
 from humanboard.state import Tournament  # noqa: E402
 
 
@@ -55,17 +55,17 @@ async def main():
     ap.add_argument("--facts", action="store_true", help="also print the facts sent to the model")
     a = ap.parse_args()
     cfg = config_mod.load(a.config, need_source=False)
-    llm_cfg = dict(cfg["llm"], enabled=True, daily_cap_usd=a.limit_usd)
+    coach_cfg = dict(cfg["ai_coach"], enabled=True, daily_cap_usd=a.limit_usd)
     if a.model:
-        llm_cfg["model"] = a.model
-    cfg = dict(cfg, llm=llm_cfg)
+        coach_cfg["model"] = a.model
+    cfg = dict(cfg, ai_coach=coach_cfg)
 
     async def publish(event, data):
         pass
     with gzip.open(pack_path(Path(cfg["demo"]["games"])), "rt", encoding="utf-8") as f:
         pack = json.load(f)
     t = Tournament(cfg)
-    p = Pipeline(cfg, t, publish)
+    p = Analyser(cfg, t, publish)
     p.start_stockfish()
     p.curves.update(pack.get("curves") or {})  # the "moves by rating" graphs, as the demo has them
     coach = Coach(cfg)
@@ -76,7 +76,7 @@ async def main():
         rg = ReplayGame(pg["group"], pg["pgn"], pg["analysis"])
         g, _, _ = t.upsert(0, {"group": pg["group"]}, rg.text(rg.length))
         g.move_at = None
-        g.analysis = {ply: {k: v for k, v in x.items() if not k.startswith("llm")} for ply, x in rg.store.items()}
+        g.analysis = {ply: {k: v for k, v in x.items() if not k.startswith("coach")} for ply, x in rg.store.items()}
         games.append((g, rg))
     out = open(a.out, "w", encoding="utf-8") if a.out else None
     sf_ms, ai_ms = [], []

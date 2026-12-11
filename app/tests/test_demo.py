@@ -56,7 +56,7 @@ def test_demo_settings_need_no_broadcast(tmp_path):
 
 def test_demo_replay_shows_arrows_then_marks_and_keeps_texts_across_loops(tmp_path, monkeypatch):
     from humanboard.demo import DemoPlayer
-    from humanboard.analysis import Pipeline
+    from humanboard.analysis import Analyser
     monkeypatch.setattr(C, "DEMO_FIRST_DELAY", (0.05, 0.05))
     monkeypatch.setattr(C, "DEMO_DEEP_DELAY", (0.05, 0.05))
     games = demo_files(tmp_path)
@@ -68,7 +68,7 @@ def test_demo_replay_shows_arrows_then_marks_and_keeps_texts_across_loops(tmp_pa
     async def go():
         cfg = config(demo={"enabled": True, "games": str(games)})
         t = Tournament(cfg)
-        p = Pipeline(cfg, t, publish)
+        p = Analyser(cfg, t, publish)
         d = DemoPlayer(cfg, t, p, publish)
         rg = d.games[0]
         assert len(rg.store) == 5 and await p.by_rating([], rg.fens[1]) == {"grid": [1000], "moves": []}
@@ -88,12 +88,12 @@ def test_demo_replay_shows_arrows_then_marks_and_keeps_texts_across_loops(tmp_pa
         g = await d.show(rg, 4)
         assert ("analysis", 3, True) in events and sorted(g.analysis) == [0, 1, 2, 3]
         await asyncio.sleep(0.12)
-        g.analysis[2]["llm"] = {"text": "kept"}
+        g.analysis[2]["coach"] = {"text": "kept"}
         assert g.result == "1-0" and g.move_at is None
         g = await d.show(rg, 0)  # the next loop starts from the beginning
         assert g.ply == 0 and g.result == "*" and sorted(g.analysis) == []
         g = await d.show(rg, 3)
-        assert g.analysis[2]["llm"]["text"] == "kept"
+        assert g.analysis[2]["coach"]["text"] == "kept"
         # 90 s thought x speed 0.1; the clock runs 10 s a second meanwhile (30 s: cut to 3 s, so 10 again)
         assert d.delay(rg, g, 0) == (9.0, 10.0) and d.delay(rg, g, 2) == (3.0, 10.0)
         g = await d.show(rg, 1)
@@ -103,7 +103,7 @@ def test_demo_replay_shows_arrows_then_marks_and_keeps_texts_across_loops(tmp_pa
 
 def test_demo_without_pack_analyses_live(tmp_path):
     from humanboard.demo import DemoPlayer
-    from humanboard.analysis import Pipeline
+    from humanboard.analysis import Analyser
     games = demo_files(tmp_path, analysed=False)
 
     async def publish(event, data):
@@ -112,7 +112,7 @@ def test_demo_without_pack_analyses_live(tmp_path):
     async def go():
         cfg = config(demo={"enabled": True, "games": str(games)})
         t = Tournament(cfg)
-        p = Pipeline(cfg, t, publish)
+        p = Analyser(cfg, t, publish)
         d = DemoPlayer(cfg, t, p, publish)
         await d.show(d.games[0], 1)
         assert p.q.jobs  # the current position goes to Toby

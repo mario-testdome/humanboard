@@ -18,9 +18,9 @@ log = logging.getLogger("ingest")
 
 
 class BroadcastFollower:
-    def __init__(self, cfg, idx, bcfg, tournament, pipeline, publish, session):
+    def __init__(self, cfg, idx, bcfg, tournament, analyser, publish, session):
         self.cfg, self.idx, self.bcfg = cfg, idx, bcfg
-        self.t, self.pipeline, self.publish, self.session = tournament, pipeline, publish, session
+        self.t, self.analyser, self.publish, self.session = tournament, analyser, publish, session
         self.base = C.LICHESS
         self.round_id = None
         self.info = {"idx": idx, "name": None, "round": None, "roundId": None, "status": "starting",
@@ -170,9 +170,9 @@ class BroadcastFollower:
             return
         await self.publish("game", game_event(g, frm))
         # the current position of an ongoing game is a live job; earlier positions without analysis are queued too
-        await self.pipeline.position_added(g, g.ply, live=g.result == "*")
+        await self.analyser.position_added(g, g.ply, live=g.result == "*")
         for p in range(g.ply - 1, -1, -1):
-            await self.pipeline.position_added(g, p)
+            await self.analyser.position_added(g, p)
 
     async def _watch_round(self, rid):
         """Completes when the broadcast's current round is no longer rid."""

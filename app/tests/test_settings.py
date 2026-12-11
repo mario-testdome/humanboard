@@ -52,7 +52,7 @@ def test_settings_map_onto_the_internal_configuration():
     assert cfg["rating"]["unrated"] == 1500 and cfg["time_control"] == {"base": 3600, "increment": 30}
     assert cfg["server"]["domain"] == "live.example.org" and cfg["server"]["trust_proxy"] is True
     assert cfg["server"]["embedded_in"] == ["https://example.org", "https://www.example.org"]
-    assert cfg["llm"]["enabled"] is True and cfg["llm"]["daily_cap_usd"] == 10
+    assert cfg["ai_coach"]["enabled"] is True and cfg["ai_coach"]["daily_cap_usd"] == 10
 
 
 @pytest.mark.parametrize("text,message", [

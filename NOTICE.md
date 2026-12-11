@@ -38,7 +38,7 @@ widget is distributed under the AGPL v3.
 store game collections. The organizer of each broadcast decides what is broadcast and with what delay.
 
 **Demo games.** `app/demo/nzc2026.pgn` holds eight games of New Zagreb Classic 2026, taken from its public Lichess
-broadcasts and chosen by its organizing team. `app/demo/nzc2026.v2.pack.json.gz` holds their analysis by Toby
+broadcasts and chosen by its organizing team. `app/demo/nzc2026.v3.pack.json.gz` holds their analysis by Toby
 and AI coach texts about them, made by this program.
 
 **AI coach.** The texts are written by a language model chosen by the operator (set in `app/settings.toml`).

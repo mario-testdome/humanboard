@@ -254,7 +254,7 @@ def render(v):
              "",
              *(["[demo]",
                 "# \"on\": finished games replayed in a loop instead of Lichess broadcasts (games: the PGN, its analysis",
-                "# in <name>.v2.pack.json.gz beside it)", "enabled = \"on\"", f"games = {q(v.get('games') or 'demo/nzc2026.pgn')}",
+                "# in <name>.v3.pack.json.gz beside it)", "enabled = \"on\"", f"games = {q(v.get('games') or 'demo/nzc2026.pgn')}",
                 ""] if v.get("demo") else
                ["[broadcasts]",
                 "# One line per group: group = \"link of its Lichess broadcast\". One broadcast for several groups:",

@@ -26,7 +26,7 @@ DEFAULTS = {
     # unrated players: a fixed rating (NZC 2026 Open E: unrated players scored like ~1370 against rated ones)
     "rating": {"unrated": 1400},
     # the AI coach (an OpenAI-compatible service: Responses API, Chat Completions or Azure OpenAI v1)
-    "llm": {"enabled": False, "model": "gpt-6.2-sol",
+    "ai_coach": {"enabled": False, "model": "gpt-6.2-sol",
             "url": "https://api.openai.com/v1/chat/completions", "daily_cap_usd": 10},
     "log_dir": None,
     # demo mode (humanboard/demo.py): finished games replayed in a loop instead of Lichess broadcasts. games: the
@@ -200,18 +200,18 @@ def from_settings(doc):
         srv["port"] = int(w["port"])
     if srv:
         cfg["server"] = srv
-    llm = {}
+    coach = {}
     if "enabled" in ai:
-        llm["enabled"] = _onoff(ai["enabled"], "[ai_coach] enabled")
+        coach["enabled"] = _onoff(ai["enabled"], "[ai_coach] enabled")
     if ai.get("service") not in (None, ""):
-        llm["url"] = str(ai["service"]).strip()
+        coach["url"] = str(ai["service"]).strip()
     if ai.get("model") not in (None, ""):
-        llm["model"] = str(ai["model"]).strip()
+        coach["model"] = str(ai["model"]).strip()
     if "daily_limit_usd" in ai:
         total = float(ai["daily_limit_usd"])
-        llm["daily_cap_usd"] = total
-    if llm:
-        cfg["llm"] = llm
+        coach["daily_cap_usd"] = total
+    if coach:
+        cfg["ai_coach"] = coach
     dm, demo = doc.get("demo", {}), {}
     if "enabled" in dm:
         demo["enabled"] = _onoff(dm["enabled"], "[demo] enabled")
@@ -243,13 +243,13 @@ def read_file(path):
 
 
 def languages():
-    """Interface languages: web/i18n/<code>.json, each with "_name" (shown) and "_llm" (language of the AI texts)."""
-    names, llm = {}, {}
+    """Interface languages: web/i18n/<code>.json, each with "_name" (shown) and "_ai_language" (language of the AI texts)."""
+    names, ai_lang = {}, {}
     for f in sorted((WEB / "i18n").glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
         names[f.stem] = d.get("_name", f.stem)
-        llm[f.stem] = d.get("_llm", d.get("_name", f.stem))
-    return names, llm
+        ai_lang[f.stem] = d.get("_ai_language", d.get("_name", f.stem))
+    return names, ai_lang
 
 
 def load(path: str, need_source=True) -> dict:
@@ -270,7 +270,7 @@ def load(path: str, need_source=True) -> dict:
     cfg["toby"] = {"path": path_t, "stockfish": hardware.stockfish_path(path_t)}
     cfg["_derived"] = hardware.plan(dev)
     cfg["_path"] = str(Path(path).resolve())
-    names, llm = languages()
+    names, ai_lang = languages()
     ev = cfg["event"]
     offered = [c for c in ev["languages"] if c in names] or list(names)
     unknown = [c for c in ev["languages"] if c not in names]
@@ -280,5 +280,5 @@ def load(path: str, need_source=True) -> dict:
         raise SettingsError(f'[website] language should be "auto" or one of {", ".join(offered)}, '
                             f'not "{ev["language"]}".')
     cfg["_langs"] = {c: names[c] for c in offered}
-    cfg["_llm_lang"] = llm
+    cfg["_ai_language"] = ai_lang
     return cfg

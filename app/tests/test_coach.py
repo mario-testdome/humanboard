@@ -123,11 +123,11 @@ def coach_game(played="f2f3"):
 
 
 def test_coach_searches_only_what_the_text_needs():
-    from humanboard.analysis import Pipeline
+    from humanboard.analysis import Analyser
 
     async def go(played, ply):
         t, g = coach_game(played)
-        p = Pipeline(t.cfg, t, None)
+        p = Analyser(t.cfg, t, None)
         p.curves[g.fens[ply]] = {"grid": [1000], "moves": []}  # the "moves by rating" graph is there
         sf = FakeSF()
         p.sf_free.put_nowait(sf)
@@ -375,10 +375,10 @@ def test_standing_is_told_again_only_when_it_changed():
     t, g = coach_game("e2e4")
     b = brief(g, 2, g.analysis[2], {})
     assert b["standing"] == "even" and "Standing: the practical chances are about even." in b["text"]
-    g.analysis[1]["llm"] = {"text": "Black has several plans.", "standing": "even"}
+    g.analysis[1]["coach"] = {"text": "Black has several plans.", "standing": "even"}
     b = brief(g, 2, g.analysis[2], {})
     assert b["standing"] is None and "Standing: unchanged; do not say who is better." in b["text"]
-    g.analysis[1]["llm"]["standing"] = "White:material"
+    g.analysis[1]["coach"]["standing"] = "White:material"
     assert brief(g, 2, g.analysis[2], {})["standing"] == "even"
 
 
@@ -432,7 +432,7 @@ def test_opening_name_is_told_once_then_its_family_then_the_plan():
     assert "(the opening family)" in opening_info(g, 6, t6, {f"opening:{full}": "x"})["lines"][0]
     assert opening_info(g, 6, t6, {f"opening:{full}": "x", "opening:Italian Game": "x"}) is None
     # an opening text among the newest earlier texts: the quiet text moves on to the plan
-    g.analysis[5]["llm"] = {"text": "The Italian Game.", "said": {"opening:Italian Game": "the opening name"}}
+    g.analysis[5]["coach"] = {"text": "The Italian Game.", "said": {"opening:Italian Game": "the opening name"}}
     b = brief(g, 6, g.analysis[6], {})
     assert "Topic: Plan." in b["text"] and "Topic: Opening." not in b["text"]
 
@@ -448,22 +448,22 @@ def test_what_the_newest_texts_said_is_not_said_again():
         assert b["form"] == "quiet" and "plan:" in next(iter(b["said"]))
         key = next(iter(b["said"]))
         # the same plan two plies later, said in one of the 2 newest texts within 4 plies: "still"
-        g.analysis[4]["llm"] = {"text": "White can play d4.", "said": {key: "White's plan"}}
-        g.analysis[5]["llm"] = {"text": "Black develops."}
+        g.analysis[4]["coach"] = {"text": "White can play d4.", "said": {key: "White's plan"}}
+        g.analysis[5]["coach"] = {"text": "Black develops."}
         assert key in recent_said(g, 6)
         b = brief(g, 6, g.analysis[6], {})
         assert "Already said recently: White's plan Nc3; say \"still\" in a few words." in b["text"]
         # three newer texts in between: forgotten
         for p in (3, 4, 5):
-            g.analysis[p]["llm"] = {"text": "x"}
-        g.analysis[2]["llm"] = {"text": "White can play d4.", "said": {key: "White's plan"}}
+            g.analysis[p]["coach"] = {"text": "x"}
+        g.analysis[2]["coach"] = {"text": "White can play d4.", "said": {key: "White's plan"}}
         assert recent_said(g, 6) == {}
     finally:
         F.OPENING_MAX_PLY = F_max
     # a note about the same better move: kept short with "still"
     g = skip_game("inaccuracy")
     g.analysis[6]["toby"]["played"]["mark"] = "inaccuracy"
-    g.analysis[5]["llm"] = {"text": "d4 would have been better.", "said": {"skip:d2d4": "that White did not play d4"}}
+    g.analysis[5]["coach"] = {"text": "d4 would have been better.", "said": {"skip:d2d4": "that White did not play d4"}}
     b = brief(g, 7, g.analysis[7], {})
     assert b["form"] == "note" and "Already said recently: that White did not play d4; say it in a few words with " \
                                     "\"still\"." in b["text"]
@@ -487,7 +487,7 @@ def test_key_and_event_texts_keep_the_headline_and_shorten_a_repeat():
     b = brief(g, 2, g.analysis[2], ai)
     assert b["form"] in ("key", "event") and b["said"] == {"threat:d8d1:d1": "the threat Rxd1+ (aimed at d1)"}
     assert "Already said recently" not in b["text"]
-    g.analysis[1]["llm"] = {"text": "Black threatens the rook.", "said": dict(b["said"])}
+    g.analysis[1]["coach"] = {"text": "Black threatens the rook.", "said": dict(b["said"])}
     b = brief(g, 2, g.analysis[2], ai)
     assert "Already said recently: the threat Rxd1+ (aimed at d1); keep the headline, but explain it in one sentence" \
         in b["text"]
@@ -520,7 +520,7 @@ def test_earlier_texts_are_given_newest_two_of_the_last_four_plies():
     from humanboard.coach_brief import brief_text
     g = skip_game()
     for p, s in ((1, "one"), (3, "⚠️ three"), (5, "five"), (6, "six")):
-        g.analysis[p]["llm"] = {"text": s}
+        g.analysis[p]["coach"] = {"text": s}
     text = brief_text(g, 7, g.analysis[7], {})
     assert 'EARLIER TEXTS' in text and '- after 3.Bc4: "five"' in text and '- after 3...Nf6: "six"' in text
     assert '"three"' not in text and '"one"' not in text
@@ -544,7 +544,7 @@ def test_coach_text_keeps_its_form_and_standing():
 
 def test_coach_endpoint_says_when_the_ai_is_not_available():
     from aiohttp.test_utils import TestClient, TestServer
-    from humanboard.analysis import Pipeline
+    from humanboard.analysis import Analyser
     from humanboard.server import make_app
 
     class FakeCoach:
@@ -561,7 +561,7 @@ def test_coach_endpoint_says_when_the_ai_is_not_available():
     async def go():
         t, g = coach_game("e2e4")
         hub = Hub(t)
-        p = Pipeline(t.cfg, t, hub.publish)
+        p = Analyser(t.cfg, t, hub.publish)
         p.sf_free.put_nowait(FakeSF())
         async with TestClient(TestServer(make_app(t.cfg, t, p, hub))) as c:
             r = await c.post("/api/coach", json={"key": g.key, "ply": 1})
@@ -570,7 +570,7 @@ def test_coach_endpoint_says_when_the_ai_is_not_available():
             rs = await asyncio.gather(*(c.post("/api/coach", json={"key": g.key, "ply": 1, "lang": lg})
                                         for lg in ("en", "hr", "en")))
             assert [(await r.json())["text"] for r in rs] == ["White wins.", "Bijeli dobiva.", "White wins."]
-            assert FakeCoach.calls == 1 and g.analysis[1]["llm_hr"]["text"] == "Bijeli dobiva."
+            assert FakeCoach.calls == 1 and g.analysis[1]["coach_hr"]["text"] == "Bijeli dobiva."
             r = await c.post("/api/coach", json={"key": g.key, "ply": 99})
             assert r.status == 400
     asyncio.run(go())

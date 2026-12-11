@@ -611,7 +611,7 @@ def standing(g, ply, a, ai):
 def earlier_standing(g, ply):
     """The standing key stored with the newest earlier text within STANDING_MEMORY plies, or None."""
     for p in range(ply - 1, max(-1, ply - 1 - STANDING_MEMORY), -1):
-        s = ((g.analysis.get(p) or {}).get("llm") or {}).get("standing")
+        s = ((g.analysis.get(p) or {}).get("coach") or {}).get("standing")
         if s:
             return s
     return None
@@ -621,7 +621,7 @@ def recent_said(g, ply):
     """{key: what} of the content the newest EARLIER texts within EARLIER_PLIES plies said (G6)."""
     out, n = {}, 0
     for p in range(ply - 1, max(-1, ply - 1 - EARLIER_PLIES), -1):
-        e = (g.analysis.get(p) or {}).get("llm") or {}
+        e = (g.analysis.get(p) or {}).get("coach") or {}
         if e.get("text"):
             out.update(e.get("said") or {})
             n += 1
@@ -634,7 +634,7 @@ def game_said(g, ply):
     """{key: what} of everything the texts of this game before ply said (an opening name is told once)."""
     out = {}
     for p in range(ply):
-        out.update(((g.analysis.get(p) or {}).get("llm") or {}).get("said") or {})
+        out.update(((g.analysis.get(p) or {}).get("coach") or {}).get("said") or {})
     return out
 
 
@@ -814,7 +814,7 @@ def earlier_texts(g, ply):
     """[(label, English text)] of the newest EARLIER texts in the last EARLIER_PLIES plies, oldest first."""
     out = []
     for p in range(ply - 1, max(-1, ply - 1 - EARLIER_PLIES), -1):
-        e = (g.analysis.get(p) or {}).get("llm") or {}
+        e = (g.analysis.get(p) or {}).get("coach") or {}
         if e.get("text"):
             label = f"after {move_label(g, p - 1)}" if p > 0 else "at the start"
             out.append((label, e["text"]))

@@ -1,6 +1,6 @@
 {
   "_name": "EN",
-  "_llm": "English",
+  "_ai_language": "English",
   "_pieces": "KQRBN",
   "conn": "Connection",
   "connecting": "connecting",

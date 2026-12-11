@@ -31,7 +31,7 @@ def pgn(moves, board="1.3", result="*", gid="abcd1234", white_elo="2000", black_
 
 def config(**over):
     cfg = config_mod._merge(config_mod.DEFAULTS, over)
-    cfg.update(_langs={"en": "EN", "hr": "HR"}, _llm_lang={"en": "English", "hr": "Croatian"},
+    cfg.update(_langs={"en": "EN", "hr": "HR"}, _ai_language={"en": "English", "hr": "Croatian"},
                toby={"path": "/x/toby", "stockfish": "/x/stockfish"},
                _derived={"cores": 4, "device": "cpu", "gpu": None, "toby_processes": 1, "toby_threads": 3,
                          "stockfish_pool": 2})
@@ -43,7 +43,7 @@ def tournament(**over):
 
 
 class FakeToby:
-    """Stands in for engines.Toby in the pipeline: answers BLOCK, its first block through on_first."""
+    """Stands in for engines.Toby in the analyser: answers BLOCK, its first block through on_first."""
     calls = []
 
     def __init__(self, cfg, idx):

@@ -2,7 +2,7 @@
 
 A demo needs no Lichess broadcast and almost no CPU. Two files (settings [demo] games, default demo/nzc2026.pgn):
   * <name>.pgn             the games: clean PGN with clocks and a Group tag per game (Round "4.2" gives board 2);
-  * <name>.v2.pack.json.gz their analysis (Toby's answers, "moves by rating" graphs, AI coach texts), made with
+  * <name>.v3.pack.json.gz their analysis (Toby's answers, "moves by rating" graphs, AI coach texts), made with
                            python -m humanboard.demo build (Toby), then ai (texts; costs money).
 Without the pack the demo still runs and the server analyses the positions itself.
 
@@ -31,7 +31,7 @@ from .ingest import game_event
 from .state import Tournament, parse_pgn_game
 
 log = logging.getLogger("demo")
-PACK_VERSION = 2
+PACK_VERSION = 3  # 3: coach texts under coach/coach_<lang> (were llm/llm_<lang>)
 
 
 def pack_path(games_path):
@@ -126,21 +126,21 @@ def load(cfg):
 class DemoPlayer:
     """Replays the demo games into the tournament, as the broadcast followers do with Lichess."""
 
-    def __init__(self, cfg, tournament, pipeline, publish):
-        self.cfg, self.t, self.pipeline, self.publish = cfg, tournament, pipeline, publish
+    def __init__(self, cfg, tournament, analyser, publish):
+        self.cfg, self.t, self.analyser, self.publish = cfg, tournament, analyser, publish
         self.dcfg = cfg["demo"]
         games, pack = load(cfg)
         by_pgn = {}
         if pack:
             for pg in pack["games"]:
                 by_pgn[pg["pgn"].strip()] = pg.get("analysis")
-            pipeline.curves.update(pack.get("curves") or {})
+            analyser.curves.update(pack.get("curves") or {})
         else:
             log.warning("no analysis pack next to %s: the server analyses the demo games itself "
                         "(make one with python -m humanboard.demo build)", self.dcfg["games"])
         self.games = [ReplayGame(g, text, by_pgn.get(text.strip())) for g, text in games]
         self.by_key = {}  # game key -> ReplayGame
-        pipeline.demo_entry = self.entry
+        analyser.demo_entry = self.entry
         missing =sum(1 for g in self.games if not g.store)
         if pack and missing:
             log.warning("%d demo game(s) are not in the analysis pack (the PGN changed?): analysed live", missing)
@@ -171,7 +171,7 @@ class DemoPlayer:
         if rg.task:
             rg.task.cancel()
             rg.task = None
-        self.pipeline.held.pop(g.key, None)
+        self.analyser.held.pop(g.key, None)
         prev, rg.cur = rg.cur, ply
         # positions analysed live (no pack) join the store, then the game gets the store's analysis before ply
         for p, a in g.analysis.items():
@@ -186,11 +186,11 @@ class DemoPlayer:
             await self.tell(g, prev, g.analysis[prev])  # everything came before the next move
         if rg.stored(ply):
             rg.got = 0
-            self.pipeline.held[g.key] = ply  # a viewer opening it now does not send it to the engines
+            self.analyser.held[g.key] = ply  # a viewer opening it now does not send it to the engines
             rg.task = asyncio.create_task(self.arrive(rg, g, ply, rg.store[ply]))
         else:
             rg.got = 2
-            await self.pipeline.position_added(g, ply, live=g.result == "*")
+            await self.analyser.position_added(g, ply, live=g.result == "*")
         return g
 
     def entry(self, g, ply, fen):
@@ -217,8 +217,8 @@ class DemoPlayer:
             rg.got = 2
             await self.tell(g, ply, a)
         finally:
-            if self.pipeline.held.get(g.key) == ply:
-                self.pipeline.held.pop(g.key, None)
+            if self.analyser.held.get(g.key) == ply:
+                self.analyser.held.pop(g.key, None)
 
     async def play(self, k):
         rg = self.games[k]
@@ -241,14 +241,14 @@ class DemoPlayer:
 # ---- building the analysis pack ------------------------------------------------------------------------------------
 async def build_async(cfg, games_path, out_path):
     """Toby's analysis of every position of the demo games and their "moves by rating" graphs, into a new pack."""
-    from .analysis import Pipeline
+    from .analysis import Analyser
 
     async def publish(event, data):
         pass
 
     cfg = dict(cfg, demo=dict(cfg["demo"], enabled=True))  # no recalculation on the clock
     t = Tournament(cfg)
-    p = Pipeline(cfg, t, publish)
+    p = Analyser(cfg, t, publish)
     done = {}
 
     def signal(g, ply):  # a position's final analysis is there
@@ -318,16 +318,16 @@ async def ai_async(cfg, games_path, limit_usd, redo=False, only=None):
     (texts already there are kept unless redo); saved every 50 calls; stops at limit_usd. only: pack game indices
     (from 0) to write, or None for all."""
     from .coach import Coach, stage
-    from .analysis import Pipeline
+    from .analysis import Analyser
 
     async def publish(event, data):
         pass
     pp = pack_path(games_path)
     with gzip.open(pp, "rt", encoding="utf-8") as f:
         pack = json.load(f)
-    cfg = dict(cfg, llm=dict(cfg["llm"], enabled=True, daily_cap_usd=limit_usd))
+    cfg = dict(cfg, ai_coach=dict(cfg["ai_coach"], enabled=True, daily_cap_usd=limit_usd))
     t = Tournament(cfg)
-    p = Pipeline(cfg, t, publish)
+    p = Analyser(cfg, t, publish)
     p.curves.update(pack.get("curves") or {})  # the "moves by rating" graphs come from the pack (no Toby here)
     p.start_stockfish()
     coach = Coach(cfg)
@@ -343,7 +343,7 @@ async def ai_async(cfg, games_path, limit_usd, redo=False, only=None):
                 state["stop"] = True
                 return
             ai = await p.coach_searches(g, ply)
-            for k in [k for k in a if k.startswith("llm")]:
+            for k in [k for k in a if k.startswith("coach")]:
                 a.pop(k)  # a failed call leaves no stale text for the next positions to read as an earlier one
             out = await coach.write(g, ply, a, ai)
             for lang, res in (out or {}).items():

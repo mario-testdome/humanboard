@@ -71,7 +71,7 @@ async function loadLang(code) {
   $("langs").setAttribute("aria-label", tx("language"));
   scheduleRender();
 }
-const llmKey = () => (G.lang === "en" ? "llm" : "llm_" + G.lang);  // coach text of the position, per language
+const coachKey = () => (G.lang === "en" ? "coach" : "coach_" + G.lang);  // coach text of the position, per language
 
 /* ---------- helpers ---------- */
 // Replace innerHTML only when it changed, so taps on list rows are not lost to re-renders.
@@ -469,7 +469,7 @@ function renderGame() {
     `<button class="ai-tab${G.tab === "coach" ? " on" : ""}" data-tab="coach">${esc(tx("tabCoach"))}</button>` +
     `<button class="ai-tab${G.tab === "rating" ? " on" : ""}" data-tab="rating">${esc(tx("tabRating"))}</button></span>` +
     `<span class="ai-when">${after}</span></div>`;
-  const coach = a && a[llmKey()];
+  const coach = a && a[coachKey()];
   let body;
   if (inLine) body = `<p class="ai-note">${esc(tx("lineNote"))}</p>`;  // viewers' lines: no analysis
   else if (G.tab === "rating") body = byRatingHtml();
@@ -763,7 +763,7 @@ function requestCoach(f, ply) {
   setTimeout(async () => {
     if (G.curFen !== fen || G.tab !== "coach") { delete G.coachReq[fen]; return; }  // viewer moved on
     if (!G.coachReq[fen]) return;  // language changed meanwhile
-    const k = llmKey();
+    const k = coachKey();
     let note = null;
     try {
       const j = await postJson("/api/coach", { key: f.key, ply, lang: G.lang });

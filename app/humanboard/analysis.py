@@ -2,7 +2,7 @@
 
 A new position goes into one queue. A Toby worker takes the job that matters most at that moment (JobQueue): its
 first block is published at once (arrows and their probabilities, drawn in a neutral colour), its deepened block brings
-the values, the marks and the practical chances (see docs/architecture.md, "Pipeline").
+the values, the marks and the practical chances (see docs/architecture.md, "Analyser").
 
 Every position job carries (game key, ply, full FEN); it is dropped when that ply no longer has that FEN (the moves were
 corrected). A running analysis is never interrupted.
@@ -69,7 +69,7 @@ class JobQueue:
         return {name: n[i] for i, name in enumerate(("view", "shown", "watched", "back"))}
 
 
-class Pipeline:
+class Analyser:
     def __init__(self, cfg, tournament, publish):
         self.cfg, self.t, self.publish = cfg, tournament, publish
         self.q = JobQueue(self._rank)
@@ -224,7 +224,7 @@ class Pipeline:
             res.update(ratings=[white, black], clocks=[round(wt), round(bt)], final=True)
             a = self._slot(g, ply, fen)
             if old and max(abs(x - y) for x, y in zip(old["wdl"], res["wdl"])) >= C.TEXT_STALE:
-                for k in [k for k in a if k.startswith("llm")]:
+                for k in [k for k in a if k.startswith("coach")]:
                     a.pop(k)  # the texts describe the old chances: written again on request
             a["toby"] = res
             self.grade_played(g, ply)             # the move played from here, if the next position is known
@@ -417,7 +417,7 @@ class Pipeline:
             return round(xs[min(len(xs) - 1, int(q * len(xs)))], 2) if xs else None
         recent = lambda v: [x for t, x in v if t > time.time() - 600]
         return {
-            "llm": self.coach.status() if self.coach else None,
+            "ai_coach": self.coach.status() if self.coach else None,
             "queue": self.q.sizes(),
             "views": sorted(set(self.views.values())),
             "stats": {k: round(v, 1) if isinstance(v, float) else v for k, v in self.stats.items()},

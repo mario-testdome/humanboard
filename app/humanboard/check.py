@@ -64,15 +64,15 @@ def demo(cfg):
 
 
 def ai_coach(cfg):
-    llm = cfg["llm"]
-    if not llm.get("enabled"):
+    ai = cfg["ai_coach"]
+    if not ai.get("enabled"):
         return True, "AI coach: off"
     from .coach import read_secret
-    name = "AZURE_OPENAI_API_KEY" if ".azure.com" in llm["url"] else "OPENAI_API_KEY"
+    name = "AZURE_OPENAI_API_KEY" if ".azure.com" in ai["url"] else "OPENAI_API_KEY"
     if not read_secret(name):
         return False, (f"AI coach: on, but there is no API key ({name} in app/secrets.env). Run the setup wizard "
                        "again, or turn the AI coach off; without a key the AI coach tab says it is not available.")
-    return True, f"AI coach: on ({llm['model']}, at most ${llm['daily_cap_usd']:g} a day)"
+    return True, f"AI coach: on ({ai['model']}, at most ${ai['daily_cap_usd']:g} a day)"
 
 
 def run(cfg):

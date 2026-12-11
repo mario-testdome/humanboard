@@ -1,4 +1,4 @@
-"""AI coach: the client of an OpenAI-compatible model (Responses API, Chat Completions or Azure OpenAI v1; llm in
+"""AI coach: the client of an OpenAI-compatible model (Responses API, Chat Completions or Azure OpenAI v1; ai_coach in
 config.py). It writes a text from the facts in coach_brief.py and the prompts in prompts/ (common.txt + system.txt), in every
 language of the page in one call. No validator and no template: when the service fails, times out or the daily cost
 cap is reached, there is no text and the page says the AI coach is not available right now.
@@ -41,13 +41,13 @@ def read_secret(name):
 
 
 def stage(lang):
-    """Where a coach text is kept in a position's analysis: llm (English), llm_<lang> (other languages)."""
-    return "llm" if lang == "en" else f"llm_{lang}"
+    """Where a coach text is kept in a position's analysis: coach (English), coach_<lang> (other languages)."""
+    return "coach" if lang == "en" else f"coach_{lang}"
 
 
 class Coach:
     def __init__(self, cfg):
-        c = cfg["llm"]
+        c = cfg["ai_coach"]
         self.model = c.get("model", "gpt-6.2-sol")
         self.url = c.get("url", "https://api.openai.com/v1/chat/completions")
         self.cap = float(c.get("daily_cap_usd", 10))
@@ -60,7 +60,7 @@ class Coach:
         for k, v in (("{event_name}", ev["name"]), ("{event_kind}", ev["kind"]), ("{audience}", ev["audience"])):
             common = common.replace(k, v)
         self.system = common + (APP / "prompts" / "system.txt").read_text(encoding="utf-8")
-        self.langs = cfg.get("_llm_lang") or {}  # interface language code -> language the texts are written in
+        self.langs = cfg.get("_ai_language") or {}  # interface language code -> language the texts are written in
         self.page_langs = list(cfg.get("_langs") or ["en"])
         self.session = None
         self.spent = {}  # date -> usd
@@ -147,7 +147,7 @@ class Coach:
         text = text.strip()
         if not text:
             raise RuntimeError(f"empty answer (status {data.get('status')}, usage {u})")
-        log.info("llm %d+%d tokens, $%.5f", tin, tout, cost)
+        log.info("model call %d+%d tokens, $%.5f", tin, tout, cost)
         return text, cost
 
     async def write(self, g, ply, a, ai):
@@ -165,7 +165,7 @@ class Coach:
             text, cost = await self.call(b["text"])
         except Exception as e:
             self.stats["errors"] += 1
-            log.warning("llm call failed: %s", e)
+            log.warning("model call failed: %s", e)
             return None
         self.stats["done"] += 1
         ms = round((time.time() - t0) * 1000)

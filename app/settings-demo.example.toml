@@ -17,7 +17,7 @@ group_label = "Open {group}"
 
 [demo]
 # "on": finished games replayed in a loop instead of Lichess broadcasts (games: the PGN, its analysis
-# in <name>.v2.pack.json.gz beside it)
+# in <name>.v3.pack.json.gz beside it)
 enabled = "on"
 games = "demo/nzc2026.pgn"
 

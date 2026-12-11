@@ -73,7 +73,7 @@ https://example.org`. Without an address the page is served over plain HTTP at t
 | Is the analysis keeping up? | `https://<address>/api/status`: `latency_s` of the last 10 minutes, `first` (a move to its arrows) and `marks` (to its colours, marks and chances), p50 typical, p90 slowest. |
 | Is it using the GPU? | `machine` in `/api/status`: `device` is `gpu` or `cpu`. |
 | How many viewers? | `clients` in `/api/status`. |
-| What did the AI coach cost today? | `llm.spent_today_usd` in `/api/status`. |
+| What did the AI coach cost today? | `ai_coach.spent_today_usd` in `/api/status`. |
 | Errors | `docker compose logs -f app` in `/srv/humanboard` (the script prints the exact command). A status line is logged every minute. |
 
 - **Restarting** (`sudo bash deploy/docker-server.sh`, or `docker compose restart app`) is safe at any time. Games

@@ -14,7 +14,7 @@ from aiohttp import web
 from . import config as config_mod
 from . import constants as C
 from .ingest import BroadcastFollower
-from .analysis import Pipeline
+from .analysis import Analyser
 from .server import Hub, make_app
 from .state import Tournament
 
@@ -24,12 +24,12 @@ log = logging.getLogger("humanboard")
 async def main_async(cfg):
     tournament = Tournament(cfg)
     hub = Hub(tournament)
-    pipeline = Pipeline(cfg, tournament, hub.publish)
-    if cfg["llm"].get("enabled"):
+    analyser = Analyser(cfg, tournament, hub.publish)
+    if cfg["ai_coach"].get("enabled"):
         from .coach import Coach
-        pipeline.coach = Coach(cfg)
-    tasks = pipeline.start()
-    app = make_app(cfg, tournament, pipeline, hub)
+        analyser.coach = Coach(cfg)
+    tasks = analyser.start()
+    app = make_app(cfg, tournament, analyser, hub)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, cfg["server"]["host"], cfg["server"]["port"])
@@ -39,16 +39,16 @@ async def main_async(cfg):
     async with aiohttp.ClientSession(headers=headers) as session:
         if cfg["demo"]["enabled"]:
             from .demo import DemoPlayer
-            tasks.append(asyncio.create_task(DemoPlayer(cfg, tournament, pipeline, hub.publish).run()))
+            tasks.append(asyncio.create_task(DemoPlayer(cfg, tournament, analyser, hub.publish).run()))
         else:
             for i, b in enumerate(cfg["broadcasts"]):
-                f = BroadcastFollower(cfg, i, b, tournament, pipeline, hub.publish, session)
+                f = BroadcastFollower(cfg, i, b, tournament, analyser, hub.publish, session)
                 tasks.append(asyncio.create_task(f.run()))
 
         async def report():
             while True:
                 await asyncio.sleep(60)
-                log.info("status %s", pipeline.status())
+                log.info("status %s", analyser.status())
         tasks.append(asyncio.create_task(report()))
         await asyncio.gather(*tasks)
 

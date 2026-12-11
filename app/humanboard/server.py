@@ -80,7 +80,7 @@ class Hub:
                             "data": {"wdl": data["data"]["wdl"]}})
 
 
-def make_app(cfg, tournament, pipeline, hub):
+def make_app(cfg, tournament, analyser, hub):
     routes = web.RouteTableDef()
 
     ev = cfg["event"]
@@ -151,7 +151,7 @@ def make_app(cfg, tournament, pipeline, hub):
             g = tournament.games.get(d.get("game"))
             view = d.get("view")
             ply = (view if isinstance(view, int) and 0 <= view <= g.ply else g.ply) if g else None
-            await pipeline.set_view(int(d["id"]), g, ply)
+            await analyser.set_view(int(d["id"]), g, ply)
         return web.json_response({"ok": True})
 
     def position(d):
@@ -183,20 +183,20 @@ def make_app(cfg, tournament, pipeline, hub):
         """The future of position ply's coach text (every language), started once per position."""
         if fen in inflight:
             return inflight[fen]
-        coach = pipeline.coach
+        coach = analyser.coach
 
         async def write():
             t0 = time.time()
-            if not await pipeline.ready(g, ply, fen):
+            if not await analyser.ready(g, ply, fen):
                 return "notready"
-            ai = await pipeline.coach_searches(g, ply)
+            ai = await analyser.coach_searches(g, ply)
             a = g.analysis.get(ply)
             if a is None or a.get("fen") != fen:
                 return "notready"
             out = await coach.write(g, ply, a, ai)
             if out is None:
                 return None
-            pipeline.lat["coach"].append((time.time(), time.time() - t0))
+            analyser.lat["coach"].append((time.time(), time.time() - t0))
             for lg, res in out.items():
                 a[text_stage(lg)] = res
                 if g.fen_at(ply) == fen:
@@ -221,14 +221,14 @@ def make_app(cfg, tournament, pipeline, hub):
             return web.json_response(a[st])
         if demo:
             # the pack's entry, also while the position's analysis is still "arriving" (grey arrows) on the page
-            p = pipeline.demo_entry(g, ply, fen) if pipeline.demo_entry else None
+            p = analyser.demo_entry(g, ply, fen) if analyser.demo_entry else None
             p = p or (a if a and a.get("fen") == fen else None)
-            res = p and (p.get(st) or p.get("llm"))  # the English text when the pack has no translation
+            res = p and (p.get(st) or p.get("coach"))  # the English text when the pack has no translation
             if res:
                 await asyncio.sleep(random.uniform(*C.DEMO_AI_DELAY))
                 return web.json_response(res)
             return web.json_response({"off": True}, status=503)
-        coach = pipeline.coach
+        coach = analyser.coach
         if coach is None or not coach.available():
             return web.json_response({"off": True}, status=503)
         if fen not in inflight:
@@ -255,9 +255,9 @@ def make_app(cfg, tournament, pipeline, hub):
         """Graph 'moves by rating' of a game position: {key, ply} -> {grid, moves}."""
         g, ply = position(await body(req))
         fen = g.fen_at(ply)
-        if pipeline._game_over(fen):
+        if analyser._game_over(fen):
             return web.json_response({"over": True})
-        res = await pipeline.by_rating(g.moves[:ply], fen)
+        res = await analyser.by_rating(g.moves[:ply], fen)
         if res is None:
             return web.json_response({"busy": True}, status=503)
         return web.json_response(res)
@@ -265,7 +265,7 @@ def make_app(cfg, tournament, pipeline, hub):
     @routes.get("/api/status")
     async def status(_):
         return web.json_response({"machine": cfg["_derived"], "clients": len(hub.clients),
-                                  "games": len(tournament.games), **pipeline.status()})
+                                  "games": len(tournament.games), **analyser.status()})
 
     @routes.get("/events")
     async def events(req):
@@ -293,7 +293,7 @@ def make_app(cfg, tournament, pipeline, hub):
         finally:
             hub.clients.pop(q, None)
             hub.by_id.pop(cid, None)
-            await pipeline.set_view(cid, None, None)
+            await analyser.set_view(cid, None, None)
         return resp
 
     @web.middleware

@@ -152,7 +152,7 @@ Each viewer opens one SSE stream, `GET /events?rows=<groups or *>&follow=<keys>&
 | Event | Sent to | Content |
 |---|---|---|
 | `game` | viewers of that game | Game meta plus moves (and FENs) from the first changed index |
-| `analysis` | viewers of that game | One result for one ply (`toby`, first or deepened; `llm`, `llm_hr`) |
+| `analysis` | viewers of that game | One result for one ply (`toby`, first or deepened; `coach`, `coach_hr`) |
 | `row` | viewers of the game's group in the list, or followers | Game meta without moves |
 | `rowa` | the same | Practical chances of the current position only |
 | `broadcast` | everyone | Round name and status (live, finished, reconnecting) |
@@ -187,7 +187,7 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 - **When.** A text is written only when a viewer has the AI coach tab open on a game position. Requests for the same
   position while it is written wait for that one call.
 - **Evidence.** First the position's Toby analysis (the deepened block). Then up to four Stockfish searches side by
-  side in the Stockfish pool (`Pipeline.coach_searches`), each limited by nodes, so the same position always gets the
+  side in the Stockfish pool (`Analyser.coach_searches`), each limited by nodes, so the same position always gets the
   same lines:
   - **now**: the best line from here (`SF_NODES`, 1M);
   - **threat**: the opponent's best move if the side to move passed (`THREAT_NODES`, 300k);
@@ -220,10 +220,10 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
     idea (a move half the players choose) or "several plans are possible", a repeated pattern or the opening; who is
     better and why (material, rating from half-move 16, clock, a position harder to play than it is) only when that
     changed.
-  The form is stored with the text (`form` in every `llm`/`llm_<lang>` entry) and reaches the page with it.
+  The form is stored with the text (`form` in every `coach`/`coach_<lang>` entry) and reaches the page with it.
 - **Memory.** A quiet text tells who is better only when the standing (the favoured side or "even" and the kinds of
   reasons) differs from the one stored with the newest earlier text that told it, within 10 half-moves (`standing` in
-  the `llm` entry). A best option the side that moved passed on three or more turns in a row (and can still play) is
+  the `coach` entry). A best option the side that moved passed on three or more turns in a row (and can still play) is
   given as a pattern, to be said once. The English texts of up to two of the last four half-moves are given as
   EARLIER TEXTS, so that the text does not repeat them but still makes sense alone. Clock: Toby's clocked move
   distribution differs from the clock-free "moves by rating" curve by 15 points or more in only 1 of ~1,460
@@ -244,7 +244,7 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 - **Languages.** The prompts are in English. One call returns a JSON object with the English text and a faithful
   translation into each other interface language (moves stay in English notation), so the languages never
   contradict each other and the facts are sent once.
-- **Trying it.** `tools/llm_try.py` runs the whole path (searches, facts, call) on demo positions without a server and
+- **Trying it.** `tools/coach_try.py` runs the whole path (searches, facts, call) on demo positions without a server and
   prints texts, times and cost; `--model` compares two models on the same positions, `--positions` takes exact
   positions (game index:half-move).
 
@@ -258,7 +258,7 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   time the player really took × `speed` (between `DEMO_MIN_S` and `DEMO_MAX_S`); a finished game stays
   `DEMO_FINAL_S` seconds and starts again. Meanwhile the clock of the player to move runs `1 / speed` seconds per
   second. Clock recalculation is off.
-- **Pack.** `<games>.v2.pack.json.gz` beside the PGN holds every position's Toby analysis (both blocks' moves,
+- **Pack.** `<games>.v3.pack.json.gz` beside the PGN holds every position's Toby analysis (both blocks' moves,
   regraded with the current rules), the "moves by rating" curves and the AI coach texts in every interface language.
   Nothing is computed while the demo loops and nothing costs money.
 - **Delays.** A new position's first block is shown after `DEMO_FIRST_DELAY`, the deepened one `DEMO_DEEP_DELAY`

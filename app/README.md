@@ -52,7 +52,7 @@ bash run.sh                      # or: bash run.sh other-settings.toml
 | `humanboard/check.py` | `--check`: settings, engines, broadcast links, AI key |
 | `humanboard/ingest.py` | Lichess round discovery, PGN stream, reconnects, round switching, think times for running clocks |
 | `humanboard/state.py` | Games, full FEN per ply, ratings, time controls, corrections, the overview sent to new viewers |
-| `humanboard/analysis.py` | `Pipeline` and `JobQueue` (rank computed when a worker takes a job), Toby workers, grading of played moves, recalculation on the clock (checked every 30 s), "moves by rating" curves, the AI coach's Stockfish searches |
+| `humanboard/analysis.py` | `Analyser` and `JobQueue` (rank computed when a worker takes a job), Toby workers, grading of played moves, recalculation on the clock (checked every 30 s), "moves by rating" curves, the AI coach's Stockfish searches |
 | `humanboard/engines.py` | Toby (own UCI loop: clocked `go infinite`, first and deepened block, `toby level ... dist`) and Stockfish (python-chess) |
 | `humanboard/grading.py` | What Toby's answer means: marks on the practical-chances scale (against the best option), the played move, chance of a mistake, the first block's view, the arrows shown, the main idea, a trap, the position for the threat search |
 | `humanboard/demo.py` | Demo mode: games replayed in a loop with analysis from a pack; `build` and `ai` commands that make the pack |
@@ -63,7 +63,7 @@ bash run.sh                      # or: bash run.sh other-settings.toml
 | `web/` | Widget: `index.html`, `app.js`, `style.css`, `i18n/*.json`; chessground + chessops in `web/vendor` |
 | `prompts/` | AI coach prompts (`common.txt` shared, `system.txt` the coach text) |
 | `data/openings/` | Lichess opening table (`a.tsv` … `e.tsv`, CC0), for `openings.py` |
-| `demo/` | Demo games (`nzc2026.pgn`) and their analysis pack (`nzc2026.v2.pack.json.gz`) |
+| `demo/` | Demo games (`nzc2026.pgn`) and their analysis pack (`nzc2026.v3.pack.json.gz`) |
 | `tests/` | Unit tests |
 
 ## Tools
@@ -75,8 +75,8 @@ bash run.sh                      # or: bash run.sh other-settings.toml
 | `tools/setup.sh [--dev]` | Create or update `.venv` from `requirements.lock` (development) |
 | `python3 tools/wizard.py --example` | Regenerate `settings.example.toml` after changing the wizard's file layout |
 | `tools/get_toby.py [--package light\|full] [--zip Z] [--sha256 S] [--dest D]` | Install Toby (unmodified): Light to `/opt/toby`, or Full to `/opt/toby-full`; downloaded from its site and checked against its manifest unless a zip is given (`TOBY_SITE` sets a mirror); checks that it answers. The Docker setup runs it |
-| `python -m humanboard.demo build` / `ai [--limit-usd N] [--redo] [--only 4,7]` | Make the demo pack (`demo/<games>.v2.pack.json.gz`): Toby's analysis and graphs, then AI coach texts; see the architecture doc |
-| `tools/llm_try.py [--n 20] [--positions 0:40,3:22] [--model M] [--facts] [--out file]` | The AI coach on demo pack positions, without a server: texts, times, cost (costs money, `--limit-usd`, default 0.20) |
+| `python -m humanboard.demo build` / `ai [--limit-usd N] [--redo] [--only 4,7]` | Make the demo pack (`demo/<games>.v3.pack.json.gz`): Toby's analysis and graphs, then AI coach texts; see the architecture doc |
+| `tools/coach_try.py [--n 20] [--positions 0:40,3:22] [--model M] [--facts] [--out file]` | The AI coach on demo pack positions, without a server: texts, times, cost (costs money, `--limit-usd`, default 0.20) |
 | `tools/fetch_vendor.sh`, `tools/copy_vendor.sh` | Refresh chessground and chessops in `web/vendor` (pinned versions, from npm tarballs) |
 
 **Updating dependencies.**

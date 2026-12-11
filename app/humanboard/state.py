@@ -50,7 +50,7 @@ class Game:
         self.sans = []
         self.clocks = []     # seconds on the mover's clock after each ply (None if unknown)
         self.fens = [chess.STARTING_FEN]  # fens[p] = full FEN before ply p (after p half-moves)
-        self.analysis = {}   # ply -> {"fen": ..., "toby": ..., "ai": ..., "llm": ...}
+        self.analysis = {}   # ply -> {"fen": ..., "toby": ..., "ai": ..., "coach": ...}
         self.rev = 0         # bumped on every change of moves / meta
         self.aver = 0        # bumped on every published analysis result (cache key of the full game JSON)
         self.move_at = None  # server time the last move arrived live (None: loaded in bulk, unknown)
@@ -181,7 +181,7 @@ class Tournament:
         if ratings_changed:  # Toby output depends on ratings: recompute
             for a in g.analysis.values():
                 a.pop("toby", None)
-                for k in [k for k in a if k.startswith("llm")]:
+                for k in [k for k in a if k.startswith("coach")]:
                     a.pop(k)
         base, inc = parse_tc(h.get("TimeControl"), self.cfg["time_control"])
         if (base, inc) != (g.base, g.inc):
