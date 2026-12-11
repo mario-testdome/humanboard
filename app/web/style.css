@@ -48,8 +48,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .games .names small, .player small { color: var(--muted); }
 .games .res { text-align: right; font-size: 13px; }
 .games .res .livetag { color: var(--red); font-weight: 700; }
-.mini { height: 8px; border-radius: 3px; background: #333; border: 1px solid #333; position: relative; overflow: hidden; margin-top: 4px; }
-.mini i { position: absolute; left: 0; top: 0; bottom: 0; background: #fff; border-right: 1px solid #999; }
+/* practical chances of the current position: White / draw / Black, the colours of the bar beside the board */
+.mini { height: 8px; border-radius: 3px; background: #2b2b2b; border: 1px solid #333; overflow: hidden; margin-top: 4px; display: flex; }
+.mini i { display: block; height: 100%; }
+.mini .white { background: #fafafa; } .mini .draw { background: #9a9a9a; } .mini .black { background: #2b2b2b; }
 .grp { font-size: 11px; color: var(--muted); }
 .empty { padding: 24px 12px; color: var(--muted); text-align: center; }
 

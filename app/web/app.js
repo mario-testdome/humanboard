@@ -350,7 +350,9 @@ function resultText(g) {
 function miniBar(g) {
   const ch = g.chances;
   if (!ch) return "";
-  return `<div class="mini" title="${esc(tx("miniTitle"))}"><i style="width:${((ch.wdl[0] + ch.wdl[1] / 2) * 100).toFixed(1)}%"></i></div>`;
+  // three parts, not the expected score: 40/40/20 and 60/0/40 score the same but are very different games
+  const seg = (v, cls) => `<i class="${cls}" style="width:${(v * 100).toFixed(1)}%"></i>`;
+  return `<div class="mini" title="${esc(tx("miniTitle"))}">${seg(ch.wdl[0], "white")}${seg(ch.wdl[1], "draw")}${seg(ch.wdl[2], "black")}</div>`;
 }
 function rowHtml(g, showGroup, room) {
   return `<li data-k="${esc(g.key)}" class="${g.key === G.cur ? "sel" : ""}">
