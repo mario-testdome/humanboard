@@ -115,6 +115,8 @@ def main():
     ap.add_argument("--check", action="store_true", help="check the settings, engines and broadcasts, then exit")
     ap.add_argument("--archive", action="store_true", default=os.environ.get("HUMANBOARD_ARCHIVE") == "1",
                     help="only show the saved games of a finished tournament: no Lichess, no Toby, no Stockfish, no AI")
+    ap.add_argument("--demo", action="store_true", default=os.environ.get("HUMANBOARD_DEMO") == "1",
+                    help="replay the demo games, also when the settings follow broadcasts")
     a = ap.parse_args()
     try:
         cfg = config_mod.load(a.config, need_source=not a.archive)
@@ -124,6 +126,11 @@ def main():
     cfg["archive"] = a.archive
     if a.archive:
         cfg["demo"]["enabled"] = False
+    elif a.demo:  # the demo image: its games, whatever the settings say (they give the title, language and AI)
+        cfg["demo"]["enabled"] = True
+        if not Path(cfg["demo"]["games"]).exists():
+            print(f"Settings problem: the demo games are missing ({cfg['demo']['games']}).", file=sys.stderr)
+            sys.exit(2)
     if a.check:
         from . import check
         sys.exit(0 if check.run(cfg) else 1)

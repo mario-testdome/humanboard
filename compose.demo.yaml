@@ -20,6 +20,8 @@ services:
     restart: unless-stopped
     depends_on:
       toby: {condition: service_completed_successfully}
+    environment:
+      HUMANBOARD_DEMO: "1"  # the demo games even with tournament settings mounted (compose.demo-settings.yaml)
     volumes:
       - toby:/opt/toby:ro
   caddy:
