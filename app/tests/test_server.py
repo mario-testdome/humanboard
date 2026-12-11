@@ -63,7 +63,7 @@ def test_overview_row_has_the_chances_only():
     g.analysis[0] = {"fen": g.fens[0], "toby": {"wdl": [0.3, 0.4, 0.3], "final": True}}
     row = g.summary()
     assert row["chances"] == {"ply": 0, "wdl": [0.3, 0.4, 0.3]} and "eval" not in row
-    assert set(t.overview()["cfg"]) == {"groupLabel", "sourceUrl", "glow", "arrows", "arrowMinP", "langs"}
+    assert set(t.overview()["cfg"]) == {"groupLabel", "sourceUrl", "glow", "arrows", "arrowMinP", "langs", "coach"}
 
 
 def drain(q):

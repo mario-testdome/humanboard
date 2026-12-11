@@ -205,6 +205,8 @@ def make_app(cfg, tournament, analyser, hub):
         available, {none: true} on an archive server without a saved text. Written once (on request, or by the
         analyser for every position), kept and sent to everyone watching."""
         d = await body(req)
+        if not cfg["ai_coach"].get("enabled"):  # off: no texts at all, not even saved or demo ones
+            return web.json_response({"off": True}, status=503)
         g, ply = position(d)
         lang = d.get("lang") if d.get("lang") in cfg["_langs"] else "en"
         fen = g.fen_at(ply)

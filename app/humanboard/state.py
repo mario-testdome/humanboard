@@ -306,4 +306,6 @@ class Tournament:
         return {"serverTime": time.time(), **info, "games": self.round_games(info["current"]),
                 "broadcasts": list(self.broadcasts.values()),
                 "cfg": {"groupLabel": ev["group_label"], "sourceUrl": ev["source_url"], "glow": C.MINEFIELD_GLOW,
-                        "arrows": C.ARROWS, "arrowMinP": C.ARROW_MIN_P, "langs": self.cfg["_langs"]}}
+                        "arrows": C.ARROWS, "arrowMinP": C.ARROW_MIN_P, "langs": self.cfg["_langs"],
+                        # the AI coach tab ([ai_coach] enabled; off: "moves by rating" alone, also in the demo)
+                        "coach": bool(self.cfg["ai_coach"].get("enabled"))}}

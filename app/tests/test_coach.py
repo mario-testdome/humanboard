@@ -566,6 +566,7 @@ def test_coach_endpoint_says_when_the_ai_is_not_available():
         async with TestClient(TestServer(make_app(t.cfg, t, p, hub))) as c:
             r = await c.post("/api/coach", json={"key": g.key, "ply": 1})
             assert r.status == 503 and (await r.json()) == {"off": True}  # no AI coach
+            t.cfg["ai_coach"]["enabled"] = True
             p.coach = FakeCoach()
             rs = await asyncio.gather(*(c.post("/api/coach", json={"key": g.key, "ply": 1, "lang": lg})
                                         for lg in ("en", "hr", "en")))

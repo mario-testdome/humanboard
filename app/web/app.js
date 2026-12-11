@@ -535,10 +535,13 @@ function renderGame() {
     : esc(tx("startPos"));
   // the mark of the move the text is about, called out above the coach's headline (the "goal!" of a broadcast)
   const flag = tag ? `<div class="ai-flag ${tag}">${MARK_ICON[tag] ? MARK_ICON[tag] + " " : ""}${MARK[tag]} ${esc(tx("mark_" + tag))}</div>` : "";
-  const tabs = `<div class="ai-head"><span class="ai-tabs">` +
-    `<button class="ai-tab${G.tab === "coach" ? " on" : ""}" data-tab="coach">${esc(tx("tabCoach"))}</button>` +
-    `<button class="ai-tab${G.tab === "rating" ? " on" : ""}" data-tab="rating">${esc(tx("tabRating"))}</button></span>` +
-    `<span class="ai-when">${after}</span></div>`;
+  // without the AI coach ([ai_coach] enabled = off) "moves by rating" is the only panel: a title, no tabs
+  if (G.cfg.coach === false) G.tab = "rating";
+  const tabs = `<div class="ai-head"><span class="ai-tabs${G.cfg.coach === false ? " solo" : ""}">` + (G.cfg.coach === false
+    ? `<span class="ai-tab on solo">${esc(tx("tabRating"))}</span>`
+    : `<button class="ai-tab${G.tab === "coach" ? " on" : ""}" data-tab="coach">${esc(tx("tabCoach"))}</button>` +
+      `<button class="ai-tab${G.tab === "rating" ? " on" : ""}" data-tab="rating">${esc(tx("tabRating"))}</button>`) +
+    `</span><span class="ai-when">${after}</span></div>`;
   const coach = a && a[coachKey()];
   let body;
   if (inLine) body = `<p class="ai-note">${esc(tx("lineNote"))}</p>`;  // viewers' lines: no analysis

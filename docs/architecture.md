@@ -223,7 +223,8 @@ then shared and saved.
 
 ## AI coach
 
-The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
+The AI coach is off unless `enabled = "on"` under `[ai_coach]` (off since 11. 12. 2026: "moves by rating" is then the
+only panel under the board, without tabs, and no coach text, search or model call runs, also not in the demo).
 
 - **When.** For every position of every game, by itself (see Queue), and at once for a position a viewer has the AI
   coach tab open on. Requests for the same position while it is written wait for that one call. The daily cap

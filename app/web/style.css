@@ -135,6 +135,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .ai-tab { border: 0; background: #fff; color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
 .ai-tab + .ai-tab { border-left: 1px solid var(--line); }
 .ai-tab.on { background: var(--red); color: #fff; }
+.ai-tabs.solo { border: 0; }  /* "moves by rating" alone (no AI coach): a title, not a tab */
+.ai-tabs.solo .ai-tab { background: none; color: var(--ink); padding-left: 0; cursor: default; }
 /* room for about three lines of text, so a note ("writing…") turning into the text moves little below it */
 .ai-body { min-height: 68px; }
 .ai-note { margin: 0; font-size: 14px; color: var(--muted); }

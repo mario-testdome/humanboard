@@ -109,7 +109,7 @@ Plain-language texts about the positions, written by an AI model. A text is writ
 
 | Setting | Meaning |
 |---|---|
-| `enabled` | `"on"` or `"off"`. |
+| `enabled` | `"on"` or `"off"` (default). Off: no AI coach at all, also no saved or demo texts; the page shows "Moves by rating" alone, and none of the coach's Stockfish searches or model calls run. |
 | `service` | The model's API address. OpenAI: `https://api.openai.com/v1/chat/completions`. Azure OpenAI: your endpoint followed by `/openai/v1/responses` (the wizard adds that part). |
 | `model` | Model name; on Azure, the deployment name. |
 | `daily_limit_usd` | Most it may spend per day, in US dollars. Texts are written for every position by themselves, about $0.0075 each: a round of 40 classical games costs about $24, so allow about $60 on a day with two rounds. Past the limit, or when the model does not answer, viewers see "AI not available right now". |
