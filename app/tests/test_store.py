@@ -187,12 +187,13 @@ def test_texts_current_positions_first_then_each_game_in_move_order():
     live = analysed(t, ["d2d4", "d7d5", "c2c4"], rnd=2, gid="live")
     live.analysis[1]["coach"] = {"text": "done"}
     p = Analyser(t.cfg, t, None)
-    todo, again = p.coach_todo()
+    first, rest, again = p.coach_todo()
     # the live game's current position, then its first position without a text, then the earlier round
-    assert [(g.key, ply) for g, ply in todo] == [(live.key, 3), (live.key, 0), (old.key, 0)]
+    assert [(g.key, ply) for g, ply in first] == [(live.key, 3)]
+    assert [(g.key, ply) for g, ply in rest] == [(live.key, 0), (old.key, 0)]
     assert again == []
     # a position without its graph waits (and the graph is queued again); its game's later ones wait too
     del live.analysis[0]["curve"]
     p.coach_tried[(old.key, 0, old.fens[0])] = time.time()  # failed a moment ago
-    todo, again = p.coach_todo()
-    assert [(g.key, ply) for g, ply in todo] == [(live.key, 3)] and again == [(live, "curve", 0)]
+    first, rest, again = p.coach_todo()
+    assert [(g.key, ply) for g, ply in first] == [(live.key, 3)] and rest == [] and again == [(live, "curve", 0)]

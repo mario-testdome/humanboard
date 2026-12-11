@@ -89,7 +89,7 @@ def test_queue_ranks():
     p = Analyser(t.cfg, t, None)
     g, _, _ = t.upsert(0, {"group": "A"}, pgn(["e2e4", "e7e5", "g1f3", "b8c6"], board="1.1", gid="ga"))
     job = lambda ply: {"key": g.key, "ply": ply, "fen": g.fens[ply]}
-    assert p._rank(job(4)) == (1,) and p._rank(job(1)) == (3,)   # the current position / nobody looks
+    assert p._rank(job(4)) == (1,) and p._rank(job(1)) == (3, 0)   # the current position / nobody looks
     p.views[1] = (g.key, 2)
     assert p._rank(job(2)) == (0,) and p._rank(job(4)) == (1,)
     assert p._rank(job(3)) < p._rank(job(1))                     # after the viewed one first
@@ -99,7 +99,14 @@ def test_queue_ranks():
     p.curve_jobs["x"] = None
     assert p._rank({"kind": "curve", "fen": "x"}) == (0,)
     assert p._rank({"kind": "curve", "fen": "y", "key": g.key, "ply": 4}) == (1, 1)
-    assert p._rank({"kind": "curve", "fen": "y", "key": g.key, "ply": 1}) == (3, 1)
+    assert p._rank({"kind": "curve", "fen": "y", "key": g.key, "ply": 1}) == (3, 0, 1)
+    # a finished game of an earlier round (read after a restart) waits for everything of the current round
+    old, _, _ = t.upsert(0, {"group": "A"}, pgn(["e2e4", "e7e5"], board="1.2", gid="go", result="1-0"), 1)
+    t.upsert(0, {"group": "A"}, pgn(["d2d4"], board="2.1", gid="gn"), 2)
+    p._cur = (0.0, 1)                                              # forget the cached current round
+    oj = {"key": old.key, "ply": 1, "fen": old.fens[1]}
+    assert p._rank(job(4)) < p._rank(oj) and p._rank({"kind": "curve", "fen": "z", "key": old.key, "ply": 1}) == (3, 2)
+    assert p._rank(job(1)) < p._rank(oj)                          # an ongoing game stays ahead of an old round
 
 
 def test_toby_worker_shows_the_arrows_first_then_marks_and_chances(monkeypatch):

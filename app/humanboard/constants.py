@@ -69,9 +69,14 @@ COACH_PER_HOUR = 120    # AI texts one viewer's address may have written per hou
 COACH_WAIT_S = 25       # how long a request for a text waits for Toby's analysis of the position
 # Every position gets its text without being asked (Mario 11. 12. 2026), as soon as Toby's answers for it and the
 # position before are there: the current positions of ongoing games first, then the rest, each game in move order
-# (a text reads the earlier ones). AUTO_PARALLEL texts at a time; a failed one is tried again after RETRY_S.
-COACH_AUTO_S = 2
+# (a text reads the earlier ones). Up to AUTO_PARALLEL texts of current positions at a time; the rest (earlier
+# positions, earlier rounds) has its own few slots, fewer while games are live, so it never holds up a current
+# position's text or fills the Stockfish pool (a text takes up to 4 of its searches). A failed one is tried again
+# after RETRY_S.
+COACH_AUTO_S = 1
 COACH_AUTO_PARALLEL = 4
+COACH_BACKFILL_PARALLEL = 2   # nothing live (between rounds, after a restart)
+COACH_BACKFILL_LIVE = 1       # while games are live
 COACH_RETRY_S = 600
 
 # ---- saved games (store.py) -------------------------------------------------------------------------------------

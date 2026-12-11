@@ -166,14 +166,15 @@ viewers look at now:
 | 0 | A position on a viewer's board, one the AI coach is waiting for, and a "moves by rating" curve someone asked for |
 | 1 | The current position of every ongoing game (and of the current round's games), then its curve |
 | 2 | Other positions of games someone has open, the moves after the viewed one first, nearest first |
-| 3 | Everything else (positions of earlier rounds, read after a restart), then their curves |
+| 3 | Everything else: first the current round's and ongoing games' positions, then their curves, then positions of earlier rounds (read after a restart), then their curves |
 
 Within a rank, the oldest job goes first.
 
 **Graphs and texts for every position.** After a position's deepened block its "moves by rating" curve is queued
 (`want_curve`; a curve already computed for the same position in another game is copied). The AI coach loop
-(`coach_loop`, every `COACH_AUTO_S`, up to `COACH_AUTO_PARALLEL` calls at once) writes texts by itself: first the
-current position of every ongoing game, then, game by game, the first position without a text (current round first,
+(`coach_loop`, every `COACH_AUTO_S`) writes texts by itself: the current position of every ongoing game in up to
+`COACH_AUTO_PARALLEL` calls at once, and in separate slots (`COACH_BACKFILL_LIVE`, 1, while games are live, else
+`COACH_BACKFILL_PARALLEL`, 2) so that they never hold up a current position or fill the Stockfish pool, game by game, the first position without a text (current round first,
 then by round, group and board), so each game's texts are written in move order and can read the earlier ones. A
 position whose analysis or curve went missing is queued again (`COACH_RETRY_S`). A job already queued is not queued twice. Running jobs are never
 interrupted. The widget tells the server what it is looking at (`POST /api/sub` with the game and ply); a disconnect

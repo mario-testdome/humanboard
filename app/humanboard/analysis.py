@@ -91,7 +91,7 @@ class Analyser:
         self.curve_wait = {}  # fen -> {(game key, ply)} positions that get the graph when it is computed
         self.coach_inflight = {}  # (game key, ply, fen) -> future of a coach text being written
         self.coach_tried = {}     # (game key, ply, fen) -> when writing its text last failed (coach_loop)
-        self.auto_running = set()  # coach texts written without being asked
+        self.auto_running = {}  # coach texts written without being asked: task -> for a current position
         self.engines = []     # every Toby and Stockfish started, closed by stop()
         self.sf_free = asyncio.Queue()  # the Stockfish pool of the AI coach
         self.started = time.time()
@@ -148,7 +148,9 @@ class Analyser:
             if job["fen"] in self.curve_jobs:  # someone waits for it
                 return (0,)
             g = self.t.games.get(job.get("key"))
-            return (1, 1) if g is not None and self.shown(g, job["ply"]) else (3, 1)
+            if g is not None and self.shown(g, job["ply"]):
+                return (1, 1)
+            return (3, 0, 1) if g is not None and self._recent(g) else (3, 2)
         k = (job["key"], job["ply"])
         if k in self.wanted or k in self.views.values():
             return (0,)
@@ -159,7 +161,12 @@ class Analyser:
         if viewed:
             v = min(viewed, key=lambda p: abs(p - job["ply"]))
             return (2, job["ply"] < v, abs(job["ply"] - v))
-        return (3,)
+        # the rest: the current round's (and ongoing games') positions before those of earlier rounds read after a
+        # restart, and every position before its graph
+        return (3, 0) if g is not None and self._recent(g) else (3, 1)
+
+    def _recent(self, g):
+        return g.result == "*" or g.round == self.current_round()
 
     def _slot(self, g, ply, fen):
         a = g.analysis.get(ply)
@@ -560,7 +567,7 @@ class Analyser:
                     again.append((g, *why))
                 break
         rest.sort(key=lambda x: x[0])
-        return first + [(g, p) for _, g, p in rest], again
+        return first, [(g, p) for _, g, p in rest], again
 
     async def _auto_text(self, g, p, fen):
         try:
@@ -572,25 +579,29 @@ class Analyser:
             self.coach_tried[(g.key, p, fen)] = time.time()
 
     async def coach_loop(self):
-        """Writes the texts nobody asked for yet (coach_todo), at most COACH_AUTO_PARALLEL at a time, while the AI
-        coach is available (its daily limit)."""
+        """Writes the texts nobody asked for yet (coach_todo) while the AI coach is available (its daily limit): current
+        positions in up to COACH_AUTO_PARALLEL calls, the rest in its own few slots, so it never delays them."""
         while True:
             await asyncio.sleep(C.COACH_AUTO_S)
             try:
                 if self.coach is None or not self.coach.available():
                     continue
-                todo, again = self.coach_todo()
+                first, rest, again = self.coach_todo()
                 for g, kind, p in again:
                     if kind == "toby":
                         await self.position_added(g, p)
                     else:
                         await self.want_curve(g, p)
-                free = C.COACH_AUTO_PARALLEL - len(self.auto_running)
-                for g, p in todo[:max(0, free)]:
-                    t = asyncio.create_task(self._auto_text(g, p, g.fen_at(p)))
-                    self.auto_running.add(t)
-                    t.add_done_callback(self.auto_running.discard)
-                    self.stats["coach_auto"] += 1
+                live = any(g.result == "*" for g in self.t.games.values())
+                cap = {True: C.COACH_AUTO_PARALLEL,
+                       False: C.COACH_BACKFILL_LIVE if live else C.COACH_BACKFILL_PARALLEL}
+                for now_, todo in ((True, first), (False, rest)):
+                    free = cap[now_] - sum(1 for v in self.auto_running.values() if v == now_)
+                    for g, p in todo[:max(0, free)]:
+                        t = asyncio.create_task(self._auto_text(g, p, g.fen_at(p)))
+                        self.auto_running[t] = now_
+                        t.add_done_callback(lambda t: self.auto_running.pop(t, None))
+                        self.stats["coach_auto"] += 1
             except Exception:
                 log.exception("coach loop")
 
