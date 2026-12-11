@@ -368,11 +368,10 @@ function renderOverview() {
   $("empty").textContent = tx(G.roundLoaded[G.round] === "loading" ? "loading" : G.broadcasts.length || G.rounds.length ? "roundNotStarted" : "connectingDots");
   $("conn-text").textContent = tx(connState[1]);
 }
-// The round is picked less often than the group, so it is not a row of its own: the round shown sits under the
-// event's name ("Round 5 ▾", "Round 3 · finished ▾"), and a tap opens a list of the rounds played so far, the
-// newest on top (viewers mostly want the current or the previous one). Rounds not started are not listed, except
-// the next one while viewers wait for it ("starts today at 15:00"), which cannot be picked. Any number of rounds:
-// the list scrolls. Viewing an earlier round: a line with "Back to the live round".
+// The round: a plain dropdown (the system's own picker on phones) above the groups, with the rounds played so far,
+// the newest on top (viewers mostly want the current or the previous one). Rounds not started are not listed, except
+// the next one while viewers wait for it ("starts today at 15:00"), which cannot be picked. Works for any number of
+// rounds. Viewing an earlier round: a line with "Back to the live round".
 const played = () => G.rounds.filter((r) => r.status !== "upcoming").sort((a, b) => b.n - a.n);
 function nextRound() {  // the round viewers wait for: none is live, and the next one has a start time
   if (G.rounds.some((r) => r.status === "live")) return null;
@@ -391,24 +390,22 @@ function startsText(ms) {
 function roundState(r) {
   return r.status === "live" ? tx("live") : r.status === "finished" ? tx("finished") : "";
 }
+let roundOpts = "";
 function renderRounds() {
-  const rd = G.rounds.find((r) => r.n === G.round);
   const list = played(), next = nextRound();
-  const choice = list.length > 1 || next;
-  const btn = $("round");
-  const head = rd ? [rd.name, rd.status === "finished" ? tx("finished") : ""].filter(Boolean).join(" · ") : "";
-  setHtml("round", head ? `${esc(head)}${choice ? ' <span class="caret">▾</span>' : ""}` : "");
-  btn.disabled = !choice;
-  btn.setAttribute("aria-expanded", String(!!G.roundMenu && !!choice));
-  if (!choice) G.roundMenu = false;
-  const menu = $("round-menu");
-  menu.classList.toggle("hidden", !G.roundMenu);
-  if (G.roundMenu) {
-    const rows = (next ? [`<li class="next"><span>${esc(next.name)}</span><span>${esc(startsText(next.startsAt))}</span></li>`] : [])
-      .concat(list.map((r) => `<li data-r="${r.n}" role="option" aria-selected="${r.n === G.round}" class="${r.n === G.round ? "on" : ""}">` +
-        `<span>${esc(r.name)}</span><span class="${r.status === "live" ? "lv" : ""}">${esc(roundState(r))}</span></li>`));
-    setHtml("round-menu", `<ul>${rows.join("")}</ul>`);
+  if (G.round != null && !list.some((r) => r.n === G.round)) {
+    const rd = G.rounds.find((r) => r.n === G.round);
+    if (rd) list.unshift(rd);
   }
+  const label = (r) => [r.name, roundState(r)].filter(Boolean).join(" · ");
+  const opts = (next ? [`<option disabled>${esc(next.name + " · " + startsText(next.startsAt))}</option>`] : [])
+    .concat(list.map((r) => `<option value="${r.n}"${r.n === G.round ? " selected" : ""}>${esc(label(r))}</option>`))
+    .join("");
+  const sel = $("round-pick");
+  $("round-row").classList.toggle("hidden", !list.length);
+  if (opts !== roundOpts) { sel.innerHTML = opts; roundOpts = opts; }  // not while unchanged: a picker may be open
+  sel.disabled = list.length < 2 && !next;
+  sel.setAttribute("aria-label", tx("rounds"));
   const old = G.round != null && G.liveRound != null && G.round !== G.liveRound;
   const live = G.rounds.find((r) => r.n === G.liveRound);
   setHtml("round-note", old ? `<button id="to-live" class="link">${esc(tx(live && live.status === "live" ? "backToLive" : "backToCurrent"))} ›</button>` : "");
@@ -1114,19 +1111,7 @@ function bind() {
     const li = e.target.closest("li"); if (!li) return;
     G.ctx = G.listKeys.slice(); G.view = null; openGame(li.dataset.k);
   });
-  $("round").addEventListener("click", () => { G.roundMenu = !G.roundMenu; scheduleRender(); });
-  $("round-menu").addEventListener("click", (e) => {
-    const li = e.target.closest("li[data-r]"); if (!li) return;
-    G.roundMenu = false;
-    selectRound(+li.dataset.r);
-  });
-  // the round list closes with a tap anywhere else, or Escape
-  document.addEventListener("click", (e) => {
-    if (G.roundMenu && !e.target.closest("#round, #round-menu")) { G.roundMenu = false; scheduleRender(); }
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && G.roundMenu) { G.roundMenu = false; scheduleRender(); }
-  });
+  $("round-pick").addEventListener("change", (e) => selectRound(+e.target.value));
   $("round-note").addEventListener("click", (e) => { if (e.target.closest("#to-live")) selectRound(G.liveRound); });
   $("langs").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || b.dataset.l === G.lang) return;

@@ -15,10 +15,10 @@
 <div id="app">
   <aside id="overview" class="screen">
     <header class="topbar">
-      <div class="brand"><span class="logo">{{SHORT}}</span> Live <button id="round" class="round" aria-haspopup="listbox" aria-controls="round-menu" aria-expanded="false"></button></div>
+      <div class="brand"><span class="logo">{{SHORT}}</span> Live</div>
       <div class="top-right"><span id="langs" class="langs"></span><div id="conn" class="conn" data-i18n-title="conn"><span class="dot"></span><span id="conn-text">connecting</span></div></div>
-      <div id="round-menu" class="round-menu hidden" role="listbox" data-i18n-title="rounds"></div>
     </header>
+    <div id="round-row" class="round-row hidden"><select id="round-pick"></select></div>
     <nav id="groups" class="tabs"></nav>
     <div id="round-note" class="round-note"></div>
     <div class="search"><input id="search" type="search" placeholder="Search player" data-i18n-ph="searchPlayer" autocomplete="off"></div>
