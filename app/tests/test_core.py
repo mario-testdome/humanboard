@@ -750,7 +750,8 @@ def test_texts_name_moves_without_numbers_and_never_an_unplayed_move_in_the_past
     from humanboard.llm import MOVE_NUMBER
     for bad in ("Black's 14...Bd7 is good.", "15.Rc3 wins", "After 3. e4 the", "O-O after 12.O-O"):
         assert MOVE_NUMBER.search(bad), bad
-    for good in ("Black's Bd7 is good.", "White has 2 pawns more.", "under 1:30 left", "Rc3, then h5."):
+    for good in ("Black's Bd7 is good.", "White has 2 pawns more.", "under 1:30 left", "Rc3, then h5.",
+                 "supported from c6. Black's a6", "1. The first sentence"):
         assert not MOVE_NUMBER.search(good), good
     prompts = Path(__file__).resolve().parent.parent / "prompts"
     common = (prompts / "common.txt").read_text(encoding="utf-8")

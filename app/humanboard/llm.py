@@ -20,7 +20,7 @@ from .facts import brief, finish
 
 log = logging.getLogger("llm")
 APP = Path(__file__).resolve().parent.parent
-MOVE_NUMBER = re.compile(r"\d+\.+\s?[KQRBNOa-h]")  # texts name moves without numbers (facts G1); a match is logged
+MOVE_NUMBER = re.compile(r"(?<!\w)\d+\.+\s?[KQRBNOa-h]")  # texts name moves without numbers (facts G1); a match is logged
 
 
 HR_NOTE = ('For Croatian ("hr"): the sides are "Bijeli" and "Crni", declined as nouns (Bijelog, Bijelom, '
