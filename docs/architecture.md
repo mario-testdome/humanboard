@@ -321,8 +321,10 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   - two columns (board, analysis) from 700 px wide, and on phones held sideways;
   - three columns (game list, board, analysis) from 1100 px wide.
   The board grows and shrinks between fixed limits, and the game list is never taller than the board column.
-- **Rounds.** Numbered chips under the groups pick the round (the live one has a red dot, rounds not started are
-  greyed out); a viewer on an earlier round gets a "Back to the live round" link and is not moved on when a new round
+- **Rounds.** Picked less often than groups, so the round shown sits under the event's name ("Round 5 ▾"); a tap
+  opens a list of the rounds played so far, newest first, which scrolls for any number of rounds. Rounds not started
+  are not listed, except the next one while no round is live ("starts today at 15:00", not selectable). A viewer on
+  an earlier round gets a "Back to the live round" link and is not moved on when a new round
   starts. A viewer on the current round moves on with it. A game's link carries its round (`#A-3-7`).
 - **Saved settings.** Language, the selected group and the analysis tab are kept in the browser's local storage
   (`hb.*` keys).
