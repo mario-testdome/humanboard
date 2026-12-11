@@ -166,8 +166,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .moves .m.cur.inaccuracy, .moves .m.cur.mistake, .moves .m.cur.blunder, .moves .m.cur.very_good, .moves .m.cur.excellent { color: #fff; }
 .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 10px; font-size: 11px; color: var(--muted); padding: 2px 10px 4px; }
 .legend > span { white-space: nowrap; }
-/* a mark as a small badge (legend, bubbles): white symbol on the mark's colour */
-.mk { display: inline-block; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; margin-right: 3px; vertical-align: -3px;
+/* a mark as a small badge (legend, bubbles, "How our analysis works"): white symbol on the mark's colour.
+   Centred on the text with vertical-align: middle (a length would count from the badge's own text baseline, which
+   sits low in the 15 px box, so the badge hung below the line); 1 px up to centre on capitals as well. */
+.mk { display: inline-block; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; margin-right: 3px;
+  vertical-align: middle; position: relative; top: -1px;
   color: #fff; font-size: 10px; font-weight: 800; line-height: 15px; text-align: center; text-shadow: none; }
 .mk.blunder { background: var(--m-blunder); } .mk.mistake { background: var(--m-mistake); } .mk.inaccuracy { background: var(--m-inaccuracy); }
 .mk.very_good { background: var(--m-very-good); } .mk.excellent { background: var(--m-excellent); }
