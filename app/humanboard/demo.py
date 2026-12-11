@@ -335,7 +335,7 @@ def convert(old):
             b = {"fen": a["fen"], "toby": nt}
             for k, v in a.items():
                 if k.startswith("llm") and isinstance(v, dict) and v.get("text") and v.get("source", "llm") == "llm":
-                    b[k] = {x: v[x] for x in ("text", "form", "standing", "usd", "ms") if x in v}
+                    b[k] = {x: v[x] for x in ("text", "form", "standing", "said", "usd", "ms") if x in v}
             an[ply] = b
         new["games"].append({"group": pg["group"], "pgn": pg["pgn"], "analysis": an})
     return new
@@ -358,6 +358,7 @@ async def ai_async(cfg, games_path, limit_usd, redo=False, only=None):
     cfg = dict(cfg, llm=dict(cfg["llm"], enabled=True, daily_cap_usd=limit_usd))
     t = Tournament(cfg)
     p = Pipeline(cfg, t, publish)
+    p.curves.update(pack.get("curves") or {})  # the "moves by rating" graphs come from the pack (no Toby here)
     p.start_stockfish()
     llm = Coach(cfg)
     if not llm.key:

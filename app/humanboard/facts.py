@@ -33,6 +33,20 @@ increment lifts it back above); a quiet text gets the main idea as what the move
 popular it is, and a decided game gets "what the winning side needs to finish"; a run of misses is told as a run
 ("Another miss"); the facts never talk about arrows (the moves are LIKELY MOVES, a move outside them is "a move few
 players at this level see"); a punishing line without an outcome is not given as one.
+
+Version 4.2 (11. 12. 2026), general rules for every form:
+- G1: the texts name moves without numbers (the facts keep them, so the model knows the order); a run of one side's
+  moves is joined with "then" (llm.MOVE_NUMBER is checked after the call, a warning in the log only).
+- G3: a move of the side to move in a line or a plan is tagged "(likely move)" or "(a move few players at this level
+  see)"; deeper moves of a line need no tag.
+- G4: "decided" only with a reason on the board (DECIDED_MATERIAL, DECIDED_WP or a mate), never from the rating or
+  the clock alone.
+- G5: openings only from the table, without ECO codes: the full name, else the last named one, else its family.
+- G6: every text keeps content keys ("said": {key: what}); what one of the newest EARLIER texts already said is
+  marked "Already said recently" (a quiet text moves on to its next topic, a key or event text keeps its headline
+  and explains it in one sentence).
+Quiet texts get one topic chosen by the code (quiet_topics): Decided, Opening, Plan; the plan is a main idea only
+when the most common move is MAIN_RATIO times as common as the next one, else two plans or "several plans".
 """
 import re
 
@@ -65,9 +79,13 @@ RARE = 0.15                # a ! or !! move fewer players than this choose is a 
 RATING_GAP = 0.20          # a move this much more (or less) common at 2600 than at the players' rating is news
 RATING_MIN_PLY = 16        # ... but not in the opening, where it only tells repertoires apart
 FAVOURED = 0.65            # practical chances (expected score) at which one side is "clearly favoured"
-MAIN_IDEA = 0.50           # a move this many players choose is the position's main idea
-DECIDED = 0.90             # practical chances at which the game is decided: a quiet text says how it ends
+MAIN_RATIO = 1.5           # the most common move is the main idea when this many times as common as the next one
+PLAN_MIN_P = 0.10          # without a main idea, moves at least this common are the plans (two named, 3+ "several")
+DECIDED = 0.90             # practical chances at which the game is decided ...
+DECIDED_MATERIAL = 3       # ... but only with a reason on the board: this much more material,
+DECIDED_WP = 0.90          # ... or winning with perfect play (Stockfish), or a forced mate
 UNSEEN = "a move few players at this level see"  # a move outside LIKELY MOVES (never "not shown by the arrows")
+LIKELY = "likely move"     # the tag of a move of the side to move that is among LIKELY MOVES (G3)
 ORDINAL = {3: "third", 4: "fourth", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth"}
 MARK_SIGN = {"blunder": "??", "mistake": "?", "inaccuracy": "?!", "very_good": "!", "excellent": "!!"}
 # The icons a text may start with, only after a move without a mark (the mark shown above the text already says
@@ -323,6 +341,11 @@ def unseen_note(t, uci):
     return "" if any(m["uci"] == uci for m in shown_arrows(t)) else f" ({UNSEEN})"
 
 
+def move_tag(t, uci):
+    """G3: ' (likely move)' or ' (a move few players at this level see)' for a move of the side to move."""
+    return unseen_note(t, uci) or f" ({LIKELY})"
+
+
 def rating_share(curve, uci, rating):
     """(share at the grid rating nearest to rating, share at 2600) of a move in a "moves by rating" graph, or None."""
     if not curve or not rating:
@@ -383,6 +406,59 @@ def moment(g, ply, a, ai, threat_size=None):
     move), event (other news: news(), a clock crossing a threshold, the start, a Miss by a ? move), note (a ?!
     move: what the better move would have done; no headline) or quiet (nothing new: no headline, the computed
     SUMMARY). For a quiet text the headline is "No big change"."""
+    return moment_said(g, ply, a, ai, threat_size)[:2]
+
+
+def moment_said(g, ply, a, ai, threat_size=None):
+    """(form, headline, said): moment() and the content of its headline as {key: what} (G6), or None when the
+    headline cannot repeat (a mark, a swing, the start, a clock threshold)."""
+    form, head = _moment(g, ply, a, ai, threat_size)
+    board = chess.Board(g.fens[ply])
+    stm = SIDE[board.turn]
+    said = None
+    if head.endswith("has a forced mate."):
+        said = {f"mate:{head.split()[0]}": f"{head.split()[0]}'s forced mate"}
+    elif head.startswith("Inaccuracy:"):
+        b = best_option((g.analysis.get(ply - 1) or {}).get("toby") or {"moves": []})
+        said = {f"skip:{b['uci']}": f"that {SIDE[not board.turn]} did not play {b['san']}"} if b else None
+    elif head.startswith("Threat:") and ai.get("threat"):
+        said = threat_said(ai["threat"])
+    elif head.startswith(("Only move:", "Trap:", "Hidden chance:", "Strong players' move:")):
+        t = a["toby"]
+        kind = head.split(":")[0]
+        m = (only_move(t) if kind == "Only move" else
+             confirmed_trap(board, t, ai) if kind == "Trap" else
+             next((x for x in shown_arrows(t) if move_name(board, x["san"]) in head), None))
+        if m:
+            said = {f"{kind.lower()}:{m['uci']}": f"the {kind.lower()} {m['san']}"}
+    elif head.startswith("Danger:"):
+        said = {f"danger:{stm}": f"the danger that {stm} goes wrong here"}
+    return form, head, said
+
+
+def threat_said(threat):
+    """{key: what} of a threat line (G6): its first move and the square of its first capture (or mate)."""
+    uci = threat.get("pvUci") or []
+    if not uci or not threat.get("fen"):
+        return None
+    b = chess.Board(threat["fen"])
+    target = "none"
+    for u in uci[:LINE_MAX]:
+        mv = chess.Move.from_uci(u)
+        if mv not in b.legal_moves:
+            break
+        if b.is_capture(mv):
+            target = chess.square_name(mv.to_square)
+            break
+        b.push(mv)
+        if b.is_checkmate():
+            target = "mate"
+            break
+    san = (threat.get("pv") or ["?"])[0]
+    return {f"threat:{uci[0]}:{target}": f"the threat {san}" + (f" (aimed at {target})" if len(target) == 2 else "")}
+
+
+def _moment(g, ply, a, ai, threat_size=None):
     now = ai.get("now") or {}
     side = lambda p: "White" if p % 2 == 0 else "Black"
     if now.get("mate") is not None and abs(now["mate"]) <= 5:
@@ -558,7 +634,8 @@ def standing(g, ply, a, ai):
         why.append(f"{SIDE[not fav]} has much less time ({clock_text(theirs)})")
         kinds.append("clock")
     now = ai.get("now")
-    if now and now.get("wp") is not None and 0.35 <= now["wp"] <= 0.65:
+    # in the opening a level position "harder to play" is only the rating gap in other words (v4.2: not given there)
+    if ply >= RATING_MIN_PLY and now and now.get("wp") is not None and 0.35 <= now["wp"] <= 0.65:
         why.append(f"with perfect play it is about level, but {SIDE[not fav]}'s position is harder to play")
         kinds.append("objective")
     key = f"{SIDE[fav]}:{','.join(sorted(kinds))}"
@@ -575,78 +652,186 @@ def earlier_standing(g, ply):
     return None
 
 
-def summary_lines(g, ply, a, ai):
-    """(lines, standing key or None): who is better and why (only when it changed: standing memory), and the main
-    idea or "several plans" (computed), for a quiet text. The key is returned only when the standing is told."""
-    t = a["toby"]
-    board = chess.Board(g.fens[ply])
-    stm = SIDE[board.turn]
-    key, sline = standing(g, ply, a, ai)
-    told = key != earlier_standing(g, ply)
-    out = [sline if told else "Standing: unchanged; do not say who is better."]
-    line = ai.get("best") or ai.get("now")
-    dec = decided(g, ply, t)
-    moves = sorted(t.get("moves") or [], key=lambda m: -m["p"])
-    if dec:
-        side, why = dec
-        out.append(f"Decided: {side} is winning in practice ({why}). "
-                   + (f"Say in one sentence what {side} needs to do to finish the game, from the line above."
-                      if line else f"Say in one sentence that the game is as good as decided and why ({why})."))
-    elif line:
-        out.append(f"Main idea: {move_name(board, line['san'])}; say in a few words what it does or what {stm} is "
-                   "aiming for, from its line above, not how often it is played.")
-    elif moves and moves[0]["p"] >= MAIN_IDEA:
-        out.append(f"Main idea: {move_name(board, moves[0]['san'])}; say in a few words what it does, not how often "
-                   "it is played.")
-    elif moves:
-        top = ", ".join(m["san"] for m in moves[:3])
-        out.append(f"No single plan: the players split between several moves ({top}); say that several plans are "
-                   "possible, without naming a favourite.")
-    return out, (key if told else None)
+def recent_said(g, ply):
+    """{key: what} of the content the newest EARLIER texts within EARLIER_PLIES plies said (G6)."""
+    out, n = {}, 0
+    for p in range(ply - 1, max(-1, ply - 1 - EARLIER_PLIES), -1):
+        e = (g.analysis.get(p) or {}).get("llm") or {}
+        if e.get("text"):
+            out.update(e.get("said") or {})
+            n += 1
+        if n >= EARLIER:
+            break
+    return out
 
 
-def decided(g, ply, t):
-    """(side, reasons) when one side's practical chances are at least DECIDED, else None. reasons: its extra material
-    and the opponent's short clock, in words (or "a position that is much easier to play")."""
-    if not t.get("wdl"):
+def game_said(g, ply):
+    """{key: what} of everything the texts of this game before ply said (an opening name is told once)."""
+    out = {}
+    for p in range(ply):
+        out.update(((g.analysis.get(p) or {}).get("llm") or {}).get("said") or {})
+    return out
+
+
+def main_move(t):
+    """The position's main idea (Q2): the most common likely move, when it has no ?!, ? or ?? mark, at least
+    PLAN_MIN_P of players choose it and it is at least MAIN_RATIO times as common as the next one; or None."""
+    shown = sorted(shown_arrows(t), key=lambda m: -m["p"])
+    if not shown:
         return None
-    for white in (True, False):
-        if es_of(t["wdl"], white) >= DECIDED:
-            why = []
-            m = material(chess.Board(g.fens[ply]))
-            diff = (m[True] - m[False]) * (1 if white else -1)
-            if diff >= 2:
-                why.append(f"{diff} pawn units more material")
-            wc, bc = g.clocks_before(ply)
-            mine, theirs = (wc, bc) if white else (bc, wc)
-            if theirs is not None and theirs < 600 and (mine is None or theirs < mine):
-                why.append(f"{SIDE[not white]} has only {clock_text(theirs)} left")
-            return SIDE[white], "; ".join(why) or "a position that is much easier to play"
+    top = shown[0]
+    if top.get("mark") in NEGATIVE or top["p"] < PLAN_MIN_P:
+        return None
+    if len(shown) > 1 and top["p"] < MAIN_RATIO * shown[1]["p"]:
+        return None
+    return top
+
+
+def main_line(ai, uci):
+    """The searched line that starts with move uci (main idea, best option or Stockfish's own line), or None."""
+    for k in ("main", "best", "now"):
+        ln = ai.get(k)
+        if ln and (ln.get("uci") or (ln.get("pvUci") or [None])[0]) == uci:
+            return ln
     return None
 
 
-def opening_lines(g, ply, t):
-    """OPENING facts (openings.py): the name of the opening while the position is named or at most OPENING_AFTER
-    plies after the last named one (up to OPENING_MAX_PLY), and the moves of the side to move that lead to a named
-    position, by how often players choose them. [] otherwise."""
+def plan_topic(board, t, ai):
+    """The Plan topic of a quiet text: the main idea with its line, two plans as equals, or several plans."""
+    stm = SIDE[board.turn]
+    m = main_move(t)
+    if m:
+        ln = main_line(ai, m["uci"])
+        s = f"Main idea: {move_name(board, m['san'])} ({LIKELY})"
+        if ln:
+            s += (f"; its line with perfect play (computed): {line_text(board, ln)}. Say in a few words what it does "
+                  f"or aims at, from this line; later moves of {stm} from the line may follow, joined with \"then\" "
+                  f"(\"{stm} can play X, then Y\"), never the opponent's replies as {stm}'s plan.")
+        else:
+            s += ". Say in a few plain words what it aims at; no tactics and no lines of your own."
+        return {"key": f"plan:{m['uci']}", "what": f"{stm}'s plan {m['san']}", "lines": [s]}
+    plans = [x for x in sorted(shown_arrows(t), key=lambda m: -m["p"])
+             if x.get("mark") not in NEGATIVE and x["p"] >= PLAN_MIN_P]
+    if len(plans) == 2:
+        x, y = plans
+        return {"key": "plan:" + ",".join(sorted((x["uci"], y["uci"]))), "what": f"{stm}'s two plans {x['san']} and "
+                f"{y['san']}", "lines": [f"Two plans: {move_name(board, x['san'])} and {move_name(board, y['san'])} "
+                                         f"(both {LIKELY}s), about equally common. Name both as equal options, a few "
+                                         "plain words each, without favouring either."]}
+    if not (t or {}).get("moves"):
+        return None
+    return {"key": f"plan:several:{stm}", "what": f"that {stm} has several plans",
+            "lines": [f"Several plans: players at this level split between several moves; say that {stm} has several "
+                      "reasonable plans, without naming any move."]}
+
+
+def quiet_topics(g, ply, a, ai, recent):
+    """The topics a quiet text may take, in order (Q1): Decided, Opening (only while the opening is named, its name
+    not told yet in this game and no opening text among the newest earlier ones), Plan. Each {name, key, what,
+    lines}."""
+    t = a["toby"]
+    board = chess.Board(g.fens[ply])
+    out = []
+    dec = decided(g, ply, t, ai)
+    if dec:
+        side, why = dec
+        out.append({"name": "decided", "key": f"decided:{side}", "what": f"that {side} is winning",
+                    "lines": [f"Decided: {side} is winning in practice ({why}). Say in one sentence why the game is "
+                              "as good as decided (the material or the position, plus the clock if it is given); no "
+                              "lines and no moves."]})
+    if not any(k.startswith("opening:") for k in recent):
+        op = opening_info(g, ply, t, game_said(g, ply))
+        if op:
+            out.append({"name": "opening", **op})
+    pl = plan_topic(board, t, ai)
+    if pl:
+        out.append({"name": "plan", **pl})
+    return out
+
+
+def summary_lines(g, ply, a, ai):
+    """(lines, standing key or None, topic or None): who is better and why (only when it changed: standing memory)
+    and the one topic of the quiet text (quiet_topics): the first one the newest earlier texts did not say; when
+    they said all of them, the first one, to be said with "still". The standing key is returned only when told."""
+    board = chess.Board(g.fens[ply])
+    key, sline = standing(g, ply, a, ai)
+    told = key != earlier_standing(g, ply)
+    out = [sline if told else "Standing: unchanged; do not say who is better."]
+    recent = recent_said(g, ply)
+    topics = quiet_topics(g, ply, a, ai, recent)
+    pick = next((x for x in topics if x["key"] not in recent), None)
+    if pick is None and topics:
+        pick = topics[0]
+        out.append(f"Already said recently: {pick['what']}; say \"still\" in a few words.")
+    if pick:
+        out.append(f"Topic: {pick['name'].capitalize()}.")
+        out += pick["lines"]
+    if pick and pick["name"] != "opening":
+        out.append(f"{SIDE[board.turn]} is to move: the topic is about {SIDE[board.turn]}'s moves only.")
+    return out, (key if told else None), pick
+
+
+def decided(g, ply, t, ai=None):
+    """(side, reasons) when one side's practical chances are at least DECIDED and the board gives a reason (G4):
+    DECIDED_MATERIAL more material, winning with perfect play (DECIDED_WP) or a forced mate. Never the rating or the
+    clock alone; the opponent's short clock is added to a board reason. None otherwise."""
+    if not t.get("wdl"):
+        return None
+    now = (ai or {}).get("now") or {}
+    for white in (True, False):
+        if es_of(t["wdl"], white) < DECIDED:
+            continue
+        why = []
+        m = material(chess.Board(g.fens[ply]))
+        diff = (m[True] - m[False]) * (1 if white else -1)
+        if diff >= DECIDED_MATERIAL:
+            why.append(f"{diff} pawn units more material")
+        if now.get("mate") is not None and (now["mate"] > 0) == white:
+            why.append(f"a forced mate for {SIDE[white]}")
+        elif now.get("wp") is not None and (now["wp"] if white else 1 - now["wp"]) >= DECIDED_WP:
+            why.append(f"with perfect play {SIDE[white]} is winning")
+        if not why:
+            return None
+        wc, bc = g.clocks_before(ply)
+        mine, theirs = (wc, bc) if white else (bc, wc)
+        if theirs is not None and theirs < 600 and (mine is None or theirs < mine):
+            why.append(f"{SIDE[not white]} has only {clock_text(theirs)} left")
+        return SIDE[white], "; ".join(why)
+    return None
+
+
+def opening_info(g, ply, t, said=None):
+    """The Opening topic (G5) or None: {key, what, lines}. The opening table names the position, or one of the last
+    OPENING_AFTER plies (up to OPENING_MAX_PLY): its full name, or the family (the part before ":") when that full
+    name was told already in this game (said); None when both were. The named continuations are the likely moves
+    of the side to move that lead to a named position. No ECO codes."""
     if ply > OPENING_MAX_PLY:
-        return []
+        return None
     found = None
     for p in range(ply, max(-1, ply - 1 - OPENING_AFTER), -1):
         nm = openings.name(chess.Board(g.fens[p]))
         if nm:
-            found = (p, nm)
+            found = (p, nm[1])
             break
     if not found:
-        return []
-    p, (eco, name) = found
-    s = f"OPENING: {name} ({eco})"
+        return None
+    p, full = found
+    said = said or {}
+    family = full.split(":")[0].strip()
+    name = next((n for n in (full, family) if f"opening:{n}" not in said), None)
+    if name is None:
+        return None
+    s = f"OPENING (from the opening table; name no other opening or variation): {name}"
+    if name != full:
+        s += " (the opening family)"
     if p < ply:
         s += f"; the game left the named lines with {move_name(chess.Board(g.fens[p]), g.sans[p])}"
     out = [s + "."]
     board = chess.Board(g.fens[ply])
     nxt = []
-    for m in sorted((t or {}).get("moves") or [], key=lambda m: -m["p"]):
+    for m in sorted(shown_arrows(t), key=lambda m: -m["p"]):
+        if m.get("mark") in NEGATIVE:
+            continue
         b = board.copy()
         mv = chess.Move.from_uci(m["uci"])
         if mv not in b.legal_moves:
@@ -654,14 +839,21 @@ def opening_lines(g, ply, t):
         b.push(mv)
         nm = openings.name(b)
         if nm:
-            mk = m.get("mark")
-            nxt.append(f"{move_name(board, m['san'])} -> {nm[1]}, chosen by {pct(m['p'])} at this level"
-                       + (f", marked {MARK_SIGN[mk]}" if mk else ""))
+            nxt.append(f"{move_name(board, m['san'])} ({LIKELY}) -> {nm[1]}")
         if len(nxt) >= OPENING_NEXT:
             break
     if nxt:
         out.append("Named continuations: " + "; ".join(nxt) + ".")
-    return out
+    out.append("Say the name exactly as given and its general idea in one sentence (general knowledge of that named "
+               "opening only, no concrete claims beyond the facts)" + (", then the named continuations" if nxt else "")
+               + ".")
+    return {"key": f"opening:{name}", "what": f"the opening name ({name})", "lines": out}
+
+
+def opening_lines(g, ply, t):
+    """The OPENING lines (opening_info) as told the first time, [] when the position is not in the opening."""
+    op = opening_info(g, ply, t)
+    return op["lines"] if op else []
 
 
 def earlier_texts(g, ply):
@@ -718,10 +910,11 @@ CHAIN_TASK = "Form: {}. The headline and at most one more short sentence; at mos
 
 
 def brief(g, ply, a, ai):
-    """Everything the coach text of position ply is written from: {text, form, icon, standing}.
+    """Everything the coach text of position ply is written from: {text, form, icon, standing, said}.
     text: STORY, LAST MOVE, POSITION, OPENING, THREAT, LIKELY MOVES (the arrows), the line, PRACTICAL (with a SUMMARY in a
     quiet text), EARLIER TEXTS, then the headline and the form (moment()). icon: the icon the code puts first (key and
     event texts only), or None. standing: the standing key told in a quiet text (kept with the text), or None.
+    said: {content key: what} of what the text says (G6, kept with the text), or None.
     a: the position's analysis (Toby's final answer); ai: its Stockfish lines and graph (pipeline.coach_searches)."""
     t = a["toby"]
     board = chess.Board(g.fens[ply])
@@ -729,7 +922,9 @@ def brief(g, ply, a, ai):
     stm = SIDE[board.turn]
     wc, bc = g.clocks_before(ply)
     tl, size = threat_lines(board, ai.get("now"), ai["threat"]) if "threat" in ai else ([], None)
-    form, head = moment(g, ply, a, ai, size)
+    form, head, hsaid = moment_said(g, ply, a, ai, size)
+    recent = recent_said(g, ply)
+    said = dict(hsaid or {})  # what this text says (G6), kept with it
     out = ["STORY",
            f"White: rated {g.white.get('elo') or 'unrated'}, clock {clock_text(wc)}. "
            f"Black: rated {g.black.get('elo') or 'unrated'}, clock {clock_text(bc)}. "
@@ -781,8 +976,14 @@ def brief(g, ply, a, ai):
                                                                      if board.is_check() else "") + ".")
         pat = skip_pattern(g, ply)
         if pat:
-            out.append(f"Pattern: {pat['side']} has passed on {pat['san']} for {pat['n']} moves in a row (since move "
-                       f"{pat['since']}); say it once as a pattern, not as fresh advice.")
+            pk = f"skip:{pat['uci']}"
+            if pk in recent:
+                out.append(f"Pattern: {pat['side']} again did not play {pat['san']}; already said recently, do not "
+                           "repeat it.")
+            else:
+                out.append(f"Pattern: {pat['side']} has passed on {pat['san']} for {pat['n']} moves in a row (since "
+                           f"move {pat['since']}); say it once as a pattern, not as fresh advice.")
+                said[pk] = f"that {pat['side']} keeps passing on {pat['san']}"
         if line and played_mark(g, ply - 1) in NEGATIVE:
             _, mated, _ = line_gain(board, line)
             # material won counted from before the last move: taking back what it just captured punishes nothing
@@ -791,7 +992,7 @@ def brief(g, ply, a, ai):
             gain = (diff(end) - diff(before)) * (1 if wtm else -1)
             o, _, _ = line_outcome(board, line["pvUci"], line.get("cp"), line.get("mate"))
             first = line.get("uci") or (line.get("pvUci") or [None])[0]
-            unseen = unseen_note(t, first) if first else ""
+            unseen = move_tag(t, first) if first else ""
             if mated != board.turn and (gain >= 1 or mated is not None or (o and gain >= 0 and not o.startswith(("White wins", "Black wins")))):
                 out.append(f"How {san} can be punished (computed){unseen}: {line_text(board, line)}.")
             else:
@@ -803,10 +1004,6 @@ def brief(g, ply, a, ai):
     obj = objective_text(ai, t, wtm)
     if obj:
         out.append(obj)
-
-    op = opening_lines(g, ply, t)
-    if op:
-        out += ["", "OPENING (from the opening table; name no other opening or variation)"] + op
 
     if tl:
         out += ["", "THREAT"] + tl
@@ -839,9 +1036,9 @@ def brief(g, ply, a, ai):
         out.append(s + (": " + "; ".join(roles) if roles else "") + ".")
     if only is not None and not any(m["uci"] == only["uci"] for m in shown_arrows(t)):
         out.append(f"- {move_name(board, only['san'])} ({UNSEEN}): the only move that keeps {stm}'s chances.")
-    if line and not (ply > 0 and played_mark(g, ply - 1) in NEGATIVE):
+    if line and form != "quiet" and not (ply > 0 and played_mark(g, ply - 1) in NEGATIVE):
         first = line.get("uci") or (line.get("pvUci") or [None])[0]
-        out.append(f"Line after {move_name(board, line['san'])}{unseen_note(t, first) if first else ''} with perfect "
+        out.append(f"Line after {move_name(board, line['san'])}{move_tag(t, first) if first else ''} with perfect "
                    f"play (computed): {line_text(board, line)}.")
 
     out += ["", "PRACTICAL",
@@ -850,10 +1047,12 @@ def brief(g, ply, a, ai):
     prev = (g.analysis.get(ply - 1) or {}).get("toby") if ply > 0 else None
     if prev and prev.get("wdl") and max(abs(x - y) for x, y in zip(prev["wdl"], t["wdl"])) >= 0.10:
         out.append("They changed a lot with the last move.")
-    told = None
+    told, pick = None, None
     if form == "quiet":
-        lines, told = summary_lines(g, ply, a, ai)
+        lines, told, pick = summary_lines(g, ply, a, ai)
         out += ["", "SUMMARY (computed)"] + lines
+        if pick:
+            said[pick["key"]] = pick["what"]
 
     earlier = earlier_texts(g, ply)
     if earlier:
@@ -864,21 +1063,23 @@ def brief(g, ply, a, ai):
     if form in FORM_TASK:
         out.append(("Task" if form == "note" else "Headline (what the first sentence names)") + f": {head}")
         out.append(CHAIN_TASK.format(form.upper()) if head.startswith("Another miss") else FORM_TASK[form])
+        again = [w for k, w in (hsaid or {}).items() if k in recent]
+        if again:
+            out.append(f"Already said recently: {again[0]}; " + (
+                "say it in a few words with \"still\"." if form == "note" else
+                "keep the headline, but explain it in one sentence only (\"still\" fits)."))
     else:
-        dec = decided(g, ply, t)
-        long = bool(op) and not dec
+        long = bool(pick) and pick["name"] == "opening"
         words = QUIET_OPENING_WORDS if long else WORDS["quiet"]
         out.append("Headline: none (the page shows \"No big change\" above the text); do not say that the last move "
                    "changed little.")
         out.append("Form: QUIET. " + (f"One or two sentences, at most {words} words" if long
                                       else f"One sentence, at most {words} words")
-                   + (": how the game will be finished (SUMMARY, Decided)" if dec else
-                      ": what the main idea does or that several plans are possible (SUMMARY), the pattern if one is "
-                      "given" + (", or the opening (OPENING)" if op else ""))
-                   + "; who is better only when SUMMARY gives it. No percentages, and never call a move popular, "
-                     "common or the usual choice.")
+                   + ": the Topic of SUMMARY only (and the pattern, if one is given to say); who is better only when "
+                     "SUMMARY gives it. Name no move of the side to move that is not a likely move. No percentages, "
+                     "and never call a move popular, common or the usual choice.")
     icon = icon_hint(g, ply, a, ai, head) if form in ("key", "event") and icon_allowed(g, ply) else None
-    return {"text": "\n".join(out), "form": form, "icon": icon, "standing": told}
+    return {"text": "\n".join(out), "form": form, "icon": icon, "standing": told, "said": said or None}
 
 
 def icon_hint(g, ply, a, ai, head):

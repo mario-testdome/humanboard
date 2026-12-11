@@ -356,9 +356,10 @@ class Pipeline:
         when the last move got ?!, ? or ??) and "trap" (the line after a move many players choose here that Toby
         marks ? or ??), at most four searches side by side. Then "best": the line after Toby's best option here,
         when Stockfish's own first move has no arrow on the board or one marked ?!, ? or ??, so that the coach shows
-        the move the arrows recommend and Stockfish only explains it (marks come from Toby, never from Stockfish). "curve": the
+        the move the arrows recommend and Stockfish only explains it (marks come from Toby, never from Stockfish).
+        "main": the line after the position's main idea (facts.main_move) when no other line starts with it. "curve": the
         "moves by rating" graph, if it comes within COACH_CURVE_WAIT_S (otherwise the text goes without it)."""
-        from .facts import shown_arrows, threat_board, trap_move
+        from .facts import main_move, shown_arrows, threat_board, trap_move
         fen = g.fens[ply]
         a = self._slot(g, ply, fen)
         if "ai" in a:
@@ -383,10 +384,16 @@ class Pipeline:
         res = dict(zip(todo, await asyncio.gather(*todo.values())))
         now = res.get("now")
         tbest = best_option(t) if t and t.get("final") else None
+        more = {}
         if now and tbest and now["uci"] != tbest["uci"]:
             arrow = next((m for m in shown_arrows(t) if m["uci"] == now["uci"]), None)
             if arrow is None or arrow.get("mark") in NEGATIVE:
-                res["best"] = await self._search(fen, root=tbest["uci"])
+                more["best"] = self._search(fen, root=tbest["uci"])
+        main = main_move(t) if t and t.get("final") else None
+        if now and main and main["uci"] != now["uci"] and not (tbest and "best" in more and main["uci"] == tbest["uci"]):
+            more["main"] = self._search(fen, root=main["uci"])  # the main idea of a quiet text gets its own line
+        if more:
+            res.update(zip(more, await asyncio.gather(*more.values())))
         if res.get("threat"):
             res["threat"]["fen"] = tb.fen()
         self.lat["searches"].append((time.time(), time.time() - t0))

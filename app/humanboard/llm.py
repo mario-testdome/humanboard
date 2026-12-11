@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import random
+import re
 import time
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from .facts import brief, finish
 
 log = logging.getLogger("llm")
 APP = Path(__file__).resolve().parent.parent
+MOVE_NUMBER = re.compile(r"\d+\.+\s?[KQRBNOa-h]")  # texts name moves without numbers (facts G1); a match is logged
 
 
 HR_NOTE = ('For Croatian ("hr"): the sides are "Bijeli" and "Crni", declined as nouns (Bijelog, Bijelom, '
@@ -174,6 +176,10 @@ class Coach:
                 out[lang]["usd"] = round(cost, 5)
                 if b["standing"]:
                     out[lang]["standing"] = b["standing"]  # standing memory (facts.summary_lines)
+                if b.get("said"):
+                    out[lang]["said"] = b["said"]  # what the text says (facts G6)
+            if MOVE_NUMBER.search(s):
+                log.warning("coach text %s ply %d (%s) names a move with its number: %s", g.key, ply, lang, s)
         return out
 
     def status(self):

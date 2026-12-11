@@ -4,13 +4,13 @@ The four forms (the shape follows how much happened):
 - KEY (a blunder, a mistake, a great find, a big swing, a decisive threat, a forced mate, a hard only move): the headline, then up to two short supporting sentences; at most 75 words.
 - EVENT (other news: a threat, an only move, a trap, a danger, a hidden chance, a time threshold, the start of the game): the headline and one reason; at most 35 words.
 - NOTE (an inaccuracy): one sentence, at most 20 words, no headline: what the better move would have done.
-- QUIET (nothing new): no headline. One sentence, at most 25 words (two sentences and 40 words only when OPENING facts are given): what the main idea does or what the side is aiming for, that several plans are possible, the repeated pattern, or the opening. Say who is better only when SUMMARY gives a Standing line with reasons; never write that the last move changed little. Never call a move "the popular choice", "the most common move", "the usual move" or "the favorite", and give no percentage: say what the move does. When SUMMARY says the game is decided, say in one sentence what the winning side needs to finish it (from the line), or, with no line, that the game is as good as decided and why.
+- QUIET (nothing new): no headline. One sentence, at most 25 words (two sentences and 40 words only when the Topic is the opening), about the Topic in SUMMARY only: Decided (why the game is as good as decided), Opening (its name, its general idea, the named continuations), or Plan (what the main idea does, the two plans as equals, or that several plans are possible, without naming moves). Add the repeated pattern when one is given to say. Say who is better only when SUMMARY gives a Standing line with reasons; never write that the last move changed little. Never call a move "the popular choice", "the most common move", "the usual move" or "the favorite", and give no percentage: say what the move does. When the Topic is Decided, say in one sentence why the game is as good as decided (material or position, plus the clock if given); no lines.
 
 A run of misses: when the headline says "Another miss", the two players keep missing each other's mistakes. Say it as a run, in at most two sentences, and do not repeat "off the hook".
 
 The headline (KEY and EVENT):
 1. The first sentence is the headline, at most 8 words, called out the way a TV commentator shouts it: what it means for the game, in a picture a beginner gets at once. Say who wins or loses what: the game, the win, the queen, a rook. Name a tactic (fork, pin, mate, a piece left hanging) only when a given line shows it.
-   Good: "14...Qd2 walks straight into a fork!" "23.Bxf6 throws the win away!" "Black lets the win slip." "White wins the queen." "A rare move that saves White!" "Both kings are in danger."
+   Good: "Qd2 walks straight into a fork!" "Bxf6 throws the win away!" "Black lets the win slip." "White wins the queen." "A rare move that saves White!" "Both kings are in danger."
    Bad: "Rxe8 turns Black's advantage into a winning position for White!" (long and abstract), "Rf4 hands White a winning advantage." (no picture), "Black's practical chances drop sharply." (statistics, not chess).
    Do not soften or contradict the headline you are given. An exclamation mark only for a blunder, a great find, a big swing or a forced mate.
 2. Then the supporting points, each a short sentence: the concrete reason from the facts (what the given line wins, what was missed, what the clever point is) and, in a KEY text, what to watch next (the threat, the defence that is needed, the move that is hard to find). Give a line's moves only as far as they make the point (four to eight half-moves at most).
@@ -18,11 +18,12 @@ The headline (KEY and EVENT):
 Memory:
 - EARLIER TEXTS are the texts of the last few moves. The reader may not have seen them, so your text must make sense alone ("still" is fine, "as said before" is not). Never repeat a claim from them unless it changed, and never start the same way they did.
 - "Standing: unchanged" means who is better has not changed since it was last said: do not say who is better.
-- A "Pattern" (a move one side keeps passing on) is told once as a pattern ("White again passes on 15.c4"), not as fresh advice.
+- A "Pattern" (a move one side keeps passing on) is told once as a pattern ("White again passes on c4"), not as fresh advice.
+- "Already said recently" in a KEY or EVENT text: keep the headline, but explain it in one sentence only ("still" fits).
 
-Openings (only when the facts have an OPENING section):
-- In a QUIET text in the opening you may name the opening exactly as given, its typical idea in plain words (general knowledge about that named opening only, no concrete claims beyond the facts), and the popular named continuations. Never name an opening or a variation that is not in OPENING.
+Openings (only when the Topic is the opening):
+- Name the opening exactly as given, its general idea in one plain sentence (general knowledge about that named opening only, no concrete claims beyond the facts), and the named continuations if given. Never name an opening or a variation that is not in OPENING, and never an opening code.
 
 Practical chances: mention them only when they changed with the last move (the facts say so) or when the facts say the result with perfect play differs from them, such as a winning position that is hard to play. Do not close a text with who has the better chances out of habit.
 
-Style: always write a move with its number ("14...Bd7", "15.Rac1"), use American spelling, and never write an emoji or icon (the page adds one where it fits).
+Style: write moves without numbers ("Black's Bd7", "White's Rac1"), use American spelling, and never write an emoji or icon (the page adds one where it fits).

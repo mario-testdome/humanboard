@@ -414,36 +414,80 @@ def test_coach_facts_have_no_engine_numbers_or_names():
     assert objective_text(dict(ai, now=dict(ai["now"], wp=0.5)), {"wdl": [0.3, 0.4, 0.3]}, True) is None
 
 
-def test_a_position_without_news_gets_a_summary_not_an_invitation_to_fill():
+def white_moves(g, ply, ps):
+    """Toby's moves for White at ply: [(uci, san, p, mark or None)]."""
+    g.analysis[ply]["toby"]["moves"] = [{"uci": u, "san": s, "p": p, "es": 0.6, "cls": "good", **({"mark": mk} if mk
+                                                                                              else {})}
+                                        for u, s, p, mk in ps]
+
+
+def test_a_position_without_news_gets_a_summary_not_an_invitation_to_fill(monkeypatch):
+    from humanboard import facts as F
     from humanboard.facts import facts
+    monkeypatch.setattr(F, "OPENING_MAX_PLY", -1)  # past the opening: the plan is the topic
     t, g = coach_game("e2e4")
+    white_moves(g, 2, [("g1f3", "Nf3", 0.6, None), ("d2d4", "d4", 0.2, None)])
     text = facts(g, 2, g.analysis[2], {})
     assert "No big change" in text and "SUMMARY (computed)" in text and "who is pressing" not in text
-    assert "Standing: the practical chances are about even." in text and "Main idea" in text
-    g.analysis[2]["toby"]["moves"][0]["p"] = 0.3  # no move most players choose: several plans
-    g.analysis[2]["toby"]["moves"].append({"uci": "d2d4", "san": "d4", "p": 0.3, "es": 0.6, "cls": "good"})
-    assert "several plans are possible" in facts(g, 2, g.analysis[2], {})
+    assert "Standing: the practical chances are about even." in text and "Topic: Plan." in text
+    assert "Main idea: White's 2.Nf3 (likely move)" in text
+    white_moves(g, 2, [("g1f3", "Nf3", 0.3, None), ("d2d4", "d4", 0.3, None), ("c2c3", "c3", 0.2, None)])
+    assert "say that White has several reasonable plans, without naming any move" in facts(g, 2, g.analysis[2], {})
 
 
-def test_quiet_text_says_what_the_move_does_not_how_popular_it_is():
-    from humanboard.facts import brief, facts
+def test_quiet_plan_main_idea_is_relative_two_plans_are_equals_and_unseen_moves_are_not_named(monkeypatch):
+    from humanboard import facts as F
+    from humanboard.facts import brief, main_move
+    monkeypatch.setattr(F, "OPENING_MAX_PLY", -1)
     t, g = coach_game("e2e4")
-    ai = {"now": {"uci": "g1f3", "san": "Nf3", "pv": ["Nf3", "Nc6"], "pvUci": ["g1f3", "b8c6"], "cp": 30, "mate": None,
-                  "wp": 0.55}}
-    text = facts(g, 2, g.analysis[2], ai)
-    summary = text.split("SUMMARY (computed)")[1].split("\n\n")[0]
-    assert "Main idea: White's 2.Nf3; say in a few words what it does" in summary and "%" not in summary
-    assert "No percentages, and never call a move popular" in text
-    # the facts never talk about arrows; a move outside the likely moves is one few players see
-    assert "arrow" not in text.lower()
-    assert "Line after White's 2.Nf3 (a move few players at this level see) with perfect play" in text
-    # a decided game: how it ends, in one sentence, even in the opening
+    # 0.45 vs 0.30 is exactly 1.5 x: a main idea; 0.40 vs 0.30 is not
+    white_moves(g, 2, [("g1f3", "Nf3", 0.45, None), ("d2d4", "d4", 0.30, None)])
+    assert main_move(g.analysis[2]["toby"])["san"] == "Nf3"
+    white_moves(g, 2, [("g1f3", "Nf3", 0.40, None), ("d2d4", "d4", 0.30, None), ("c2c3", "c3", 0.05, None)])
+    assert main_move(g.analysis[2]["toby"]) is None
+    text = brief(g, 2, g.analysis[2], {})["text"]
+    assert "Two plans: White's 2.Nf3 and White's 2.d4 (both likely moves)" in text  # c3 (5%) is no plan
+    # the most common move marked ?: no main idea from it
+    white_moves(g, 2, [("g1f3", "Nf3", 0.70, "mistake"), ("d2d4", "d4", 0.20, None)])
+    assert main_move(g.analysis[2]["toby"]) is None
+    # the main idea's own line (searched as "main"); a quiet text gets no other line, and Stockfish's own move
+    # (not a likely move) is not named in it
+    white_moves(g, 2, [("g1f3", "Nf3", 0.6, None), ("d2d4", "d4", 0.2, None)])
+    ai = {"now": {"uci": "b1c3", "san": "Nc3", "pv": ["Nc3", "Nc6"], "pvUci": ["b1c3", "b8c6"], "cp": 30, "mate": None,
+                  "wp": 0.55},
+          "main": {"uci": "g1f3", "san": "Nf3", "pv": ["Nf3", "Nc6", "Bb5", "a6"], "pvUci": ["g1f3", "b8c6", "f1b5", "a7a6"],
+                   "cp": 30, "mate": None, "wp": 0.55}}
+    b = brief(g, 2, g.analysis[2], ai)
+    assert "Main idea: White's 2.Nf3 (likely move); its line with perfect play (computed): White 2.Nf3, Black 2...Nc6" \
+        in b["text"]
+    assert "Nc3" not in b["text"] and b["said"] == {"plan:g1f3": "White's plan Nf3"}
+    assert "No percentages, and never call a move popular" in b["text"] and "arrow" not in b["text"].lower()
+    assert "Form: QUIET. One sentence, at most 25 words" in b["text"]
+
+
+def test_decided_needs_a_reason_on_the_board_never_the_rating_alone():
+    from humanboard.facts import brief, decided
+    t, g = coach_game("e2e4")
+    g.white["elo"], g.black["elo"] = 2400, 1500
     for p in (1, 2):
         g.analysis[p]["toby"]["wdl"] = [0.92, 0.06, 0.02]
+    # practical chances 0.95 from the rating gap at move 2: not decided
+    assert decided(g, 2, g.analysis[2]["toby"], {}) is None
+    b = brief(g, 2, g.analysis[2], {})
+    assert "Decided" not in b["text"]
+    # winning with perfect play is a board reason
+    ai = {"now": {"uci": "g1f3", "san": "Nf3", "pv": ["Nf3"], "pvUci": ["g1f3"], "cp": 900, "mate": None, "wp": 0.95}}
+    assert decided(g, 2, g.analysis[2]["toby"], ai) == ("White", "with perfect play White is winning")
     b = brief(g, 2, g.analysis[2], ai)
-    assert "Decided: White is winning in practice (a position that is much easier to play)." in b["text"]
-    assert "what White needs to do to finish the game" in b["text"]
-    assert "Form: QUIET. One sentence, at most 25 words: how the game will be finished" in b["text"]
+    assert "Topic: Decided." in b["text"] and "no lines and no moves" in b["text"]
+    assert b["said"] == {"decided:White": "that White is winning"}
+    # material: three pawn units more
+    tr = tournament()
+    g, _, _ = tr.upsert(0, {"group": "A"}, pgn(["e2e4", "d7d5", "e4d5", "g8f6", "d5d6", "f6e4", "d6c7", "e4c5", "c7d8q",
+                                                "e8d8"]))
+    for p in range(11):
+        g.analysis[p] = {"fen": g.fens[p], "toby": {"final": True, "wdl": [0.92, 0.05, 0.03], "nMoves": 20, "moves": []}}
+    assert decided(g, 10, g.analysis[10]["toby"])[1].startswith("10 pawn units more material")
 
 
 def test_punishing_line_without_an_outcome_is_not_given_and_a_recapture_is_named():
@@ -452,7 +496,7 @@ def test_punishing_line_without_an_outcome_is_not_given_and_a_recapture_is_named
     flat = {"uci": "e7e5", "san": "e5", "pv": ["e5", "e4"], "pvUci": ["e7e5", "e2e4"], "cp": -30, "mate": None,
             "wp": 0.45}
     text = facts(g, 1, g.analysis[1], {"now": flat})
-    assert "How f3 can be punished: Black's 1...e5 (the line shows nothing concrete" in text
+    assert "How f3 can be punished: Black's 1...e5 (likely move; the line shows nothing concrete" in text
     rare = dict(flat, uci="a7a6", san="a6", pv=["a6", "e4"], pvUci=["a7a6", "e2e4"])
     assert "How f3 can be punished: Black's 1...a6 (a move few players at this level see; the line shows nothing" in \
         facts(g, 1, g.analysis[1], {"now": rare})
@@ -466,7 +510,7 @@ def test_punishing_line_without_an_outcome_is_not_given_and_a_recapture_is_named
     back = {"uci": "d1d4", "san": "Qxd4", "pv": ["Qxd4", "Nc6"], "pvUci": ["d1d4", "b8c6"], "cp": 60, "mate": None,
             "wp": 0.6}
     text = facts(g, 4, g.analysis[4], {"now": back})
-    assert "How exd4 can be punished: White's 3.Qxd4 (the line shows nothing concrete" in text
+    assert "How exd4 can be punished: White's 3.Qxd4 (likely move; the line shows nothing concrete" in text
     tr = tournament()
     g, _, _ = tr.upsert(0, {"group": "A"}, pgn(["e2e4", "d7d5", "e4d5"]))
     for ply in range(4):
@@ -619,13 +663,108 @@ def test_openings_are_named_from_the_table():
     assert openings.san_moves("1. e4 e5 2. Nf3") == ["e4", "e5", "Nf3"]
     g = skip_game()
     lines = opening_lines(g, 6, g.analysis[6]["toby"])
-    assert lines[0].startswith("OPENING: Italian Game: Two Knights Defense (C55)")
-    # Nc3 is a named continuation (Italian Game: Two Knights Defense, ... or a four knights line)
-    assert lines[1].startswith("Named continuations: White's 4.") and "->" in lines[1]
+    # the full name, no ECO code
+    assert lines[0] == "OPENING (from the opening table; name no other opening or variation): Italian Game: Two Knights Defense."
+    # Nc3 is a named continuation among the likely moves (Italian Game: Two Knights Defense, ... or a four knights line)
+    assert lines[1].startswith("Named continuations: White's 4.Nc3 (likely move) -> ") and "C5" not in lines[1]
     text = facts(g, 7, g.analysis[7], {})
-    assert "OPENING (from the opening table" in text and "Form: QUIET. One or two sentences, at most 40" in text
+    assert "Topic: Opening." in text and "Form: QUIET. One or two sentences, at most 40" in text
     # out of the named lines for more than OPENING_AFTER plies, or after OPENING_MAX_PLY: nothing
     assert opening_lines(g, 31, {}) == []
+
+
+def test_opening_name_is_told_once_then_its_family_then_the_plan():
+    from humanboard.facts import brief, opening_info
+    g = skip_game()
+    t6 = g.analysis[6]["toby"]
+    full = "Italian Game: Two Knights Defense"
+    assert opening_info(g, 6, t6)["key"] == f"opening:{full}"
+    # the full name told already: the family; both told: no opening topic
+    assert opening_info(g, 6, t6, {f"opening:{full}": "x"})["key"] == "opening:Italian Game"
+    assert "(the opening family)" in opening_info(g, 6, t6, {f"opening:{full}": "x"})["lines"][0]
+    assert opening_info(g, 6, t6, {f"opening:{full}": "x", "opening:Italian Game": "x"}) is None
+    # an opening text among the newest earlier texts: the quiet text moves on to the plan
+    g.analysis[5]["llm"] = {"text": "The Italian Game.", "said": {"opening:Italian Game": "the opening name"}}
+    b = brief(g, 6, g.analysis[6], {})
+    assert "Topic: Plan." in b["text"] and "Topic: Opening." not in b["text"]
+
+
+def test_what_the_newest_texts_said_is_not_said_again():
+    from humanboard import facts as F
+    from humanboard.facts import brief, recent_said
+    g = skip_game()
+    F_max = F.OPENING_MAX_PLY
+    try:
+        F.OPENING_MAX_PLY = -1
+        b = brief(g, 6, g.analysis[6], {})
+        assert b["form"] == "quiet" and "plan:" in next(iter(b["said"]))
+        key = next(iter(b["said"]))
+        # the same plan two plies later, said in one of the 2 newest texts within 4 plies: "still"
+        g.analysis[4]["llm"] = {"text": "White can play d4.", "said": {key: "White's plan"}}
+        g.analysis[5]["llm"] = {"text": "Black develops."}
+        assert key in recent_said(g, 6)
+        b = brief(g, 6, g.analysis[6], {})
+        assert "Already said recently: White's plan Nc3; say \"still\" in a few words." in b["text"]
+        # three newer texts in between: forgotten
+        for p in (3, 4, 5):
+            g.analysis[p]["llm"] = {"text": "x"}
+        g.analysis[2]["llm"] = {"text": "White can play d4.", "said": {key: "White's plan"}}
+        assert recent_said(g, 6) == {}
+    finally:
+        F.OPENING_MAX_PLY = F_max
+    # a note about the same better move: kept short with "still"
+    g = skip_game("inaccuracy")
+    g.analysis[6]["toby"]["played"]["mark"] = "inaccuracy"
+    g.analysis[5]["llm"] = {"text": "d4 would have been better.", "said": {"skip:d2d4": "that White did not play d4"}}
+    b = brief(g, 7, g.analysis[7], {})
+    assert b["form"] == "note" and "Already said recently: that White did not play d4; say it in a few words with " \
+                                    "\"still\"." in b["text"]
+    # the pattern line is not given again either
+    assert "Pattern: White again did not play d4; already said recently" in b["text"]
+
+
+def test_key_and_event_texts_keep_the_headline_and_shorten_a_repeat():
+    from humanboard.facts import brief, threat_said
+    t, g = coach_game("e2e4")
+    board = chess.Board("3rk3/8/8/8/8/8/8/3R2K1 w - - 0 1")
+    nb = board.copy()
+    nb.push(chess.Move.null())
+    threat = {"fen": nb.fen(), "pv": ["Rxd1+", "Kg2"], "pvUci": ["d8d1", "g1g2"], "cp": -500, "mate": None, "wp": 0.1}
+    assert threat_said(threat) == {"threat:d8d1:d1": "the threat Rxd1+ (aimed at d1)"}
+    # in a game: the same threat as one of the newest texts -> one sentence
+    g.fens[2] = board.fen()
+    g.analysis[2]["fen"] = board.fen()
+    ai = {"now": {"uci": "d1d8", "san": "Rxd8+", "pv": ["Rxd8+"], "pvUci": ["d1d8"], "cp": 0, "mate": None, "wp": 0.9},
+          "threat": threat}
+    b = brief(g, 2, g.analysis[2], ai)
+    assert b["form"] in ("key", "event") and b["said"] == {"threat:d8d1:d1": "the threat Rxd1+ (aimed at d1)"}
+    assert "Already said recently" not in b["text"]
+    g.analysis[1]["llm"] = {"text": "Black threatens the rook.", "said": dict(b["said"])}
+    b = brief(g, 2, g.analysis[2], ai)
+    assert "Already said recently: the threat Rxd1+ (aimed at d1); keep the headline, but explain it in one sentence" \
+        in b["text"]
+
+
+def test_texts_name_moves_without_numbers_and_never_an_unplayed_move_in_the_past():
+    from pathlib import Path
+    from humanboard.llm import MOVE_NUMBER
+    for bad in ("Black's 14...Bd7 is good.", "15.Rc3 wins", "After 3. e4 the", "O-O after 12.O-O"):
+        assert MOVE_NUMBER.search(bad), bad
+    for good in ("Black's Bd7 is good.", "White has 2 pawns more.", "under 1:30 left", "Rc3, then h5."):
+        assert not MOVE_NUMBER.search(good), good
+    prompts = Path(__file__).resolve().parent.parent / "prompts"
+    common = (prompts / "common.txt").read_text(encoding="utf-8")
+    system = (prompts / "system.txt").read_text(encoding="utf-8")
+    assert "Write every move WITHOUT its number" in common and "then h5 and later" in common  # G1
+    assert "Never describe any other move in the past tense" in common  # G2
+    assert "(likely move)" in common  # G3
+    assert "because of the ratings or the clocks alone" in common  # G4
+    assert "always write a move with its number" not in system and "write moves without numbers" in system
+    # the prompts' own examples have no numbered moves
+    for line in (common + system).splitlines():
+        if "never \"14...Bd7\"" in line or "23...Bb7" in line:
+            continue
+        assert not MOVE_NUMBER.search(line), line
 
 
 def test_earlier_texts_are_given_newest_two_of_the_last_four_plies():
@@ -650,7 +789,7 @@ def test_coach_text_keeps_its_form_and_standing():
     c.call = call
     out = asyncio.run(c.write(g, 2, g.analysis[2], {}))
     assert out["en"] == {"text": "White's plans: several.", "form": "quiet", "ms": out["en"]["ms"], "usd": 0.001,
-                         "standing": "even"}
+                         "standing": "even", "said": {"opening:King's Pawn Game": "the opening name (King's Pawn Game)"}}
     assert out["hr"]["form"] == "quiet" and "standing" not in out["hr"]
 
 
