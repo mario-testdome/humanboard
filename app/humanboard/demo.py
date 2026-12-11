@@ -1,7 +1,8 @@
 """Demo mode: finished games replayed in a loop, with their analysis computed in advance (for us, to get the feel of it).
 
 A demo needs no Lichess broadcast and almost no CPU. Two files (settings [demo] games, default demo/nzc2026.pgn):
-  * <name>.pgn             the games: clean PGN with clocks and a Group tag per game (Round "4.2" gives board 2);
+  * <name>.pgn             the games: clean PGN with clocks, a Group tag per game and optionally a DemoRound tag
+                           (the round it is shown in, default 1; Round "4.2" gives board 2);
   * <name>.v3.pack.json.gz their analysis (Toby's answers, "moves by rating" graphs, AI coach texts), made with
                            python -m humanboard.demo build (Toby), then ai (texts; costs money).
 Without the pack the demo still runs and the server analyses the positions itself.
@@ -77,6 +78,7 @@ class ReplayGame:
         self.group = group
         h, self.moves, self.sans, self.clocks, self.fens = parse_pgn_game(pgn_text)
         self.headers = {k: v for k, v in h.items()}
+        self.round = int(self.headers.get("DemoRound") or 1)
         self.result = self.headers.get("Result", "*")
         self.store = {int(p): a for p, a in (analysis or {}).items()}  # ply -> analysis dict
         self.cur = None   # the ply shown now
@@ -130,15 +132,20 @@ class DemoPlayer:
         self.cfg, self.t, self.analyser, self.publish = cfg, tournament, analyser, publish
         self.dcfg = cfg["demo"]
         games, pack = load(cfg)
-        by_pgn = {}
+        # a pack game belongs to the demo game with the same moves (its tags, such as Group, may have changed)
+        by_moves = {}
         if pack:
             for pg in pack["games"]:
-                by_pgn[pg["pgn"].strip()] = pg.get("analysis")
+                parsed = parse_pgn_game(pg["pgn"])
+                if parsed:
+                    by_moves[tuple(parsed[1])] = pg.get("analysis")
             analyser.curves.update(pack.get("curves") or {})
         else:
             log.warning("no analysis pack next to %s: the server analyses the demo games itself "
                         "(make one with python -m humanboard.demo build)", self.dcfg["games"])
-        self.games = [ReplayGame(g, text, by_pgn.get(text.strip())) for g, text in games]
+        self.games = [ReplayGame(g, text) for g, text in games]
+        for rg in self.games:
+            rg.store = {int(p): a for p, a in (by_moves.get(tuple(rg.moves)) or {}).items()}
         self.by_key = {}  # game key -> ReplayGame
         analyser.demo_entry = self.entry
         missing =sum(1 for g in self.games if not g.store)
@@ -163,7 +170,7 @@ class DemoPlayer:
     async def show(self, rg, ply):
         """Put game rg at ply (forward, or back to the start for a new loop) and tell the viewers. The new
         position's analysis from the pack arrives after short delays, as it would on a live server."""
-        res = self.t.upsert(0, {"group": rg.group}, rg.text(ply))
+        res = self.t.upsert(0, {"group": rg.group}, rg.text(ply), rg.round)
         if res is None:
             return None
         g, frm, changed = res
