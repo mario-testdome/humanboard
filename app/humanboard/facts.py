@@ -20,18 +20,36 @@ Rules from the review of the demo texts (11. 12. 2026):
   ratings choose them.
 - A position with no news gets a computed summary (who is better and why, the main idea or "several plans"), not an
   invitation to say "who is pressing". Lines that end with material level say nothing about it.
+
+Version 4 (11. 12. 2026): the shape of a text follows the importance of the moment (form: key, event, note, quiet;
+moment()), and the texts remember: who is better is said again only when it changed (STANDING memory, kept in the
+text's entry), a move the player keeps passing on is told as a pattern (skip_pattern), the reader's earlier texts are
+given so that they are not repeated, and the opening is named from the Lichess opening table (openings.py). The icon
+comes from the code only (icon_hint), never from the model.
 """
 import re
 
 import chess
 
+from . import openings
 from .features import NEGATIVE, best_option
 
 PV = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
 SIDE = {chess.WHITE: "White", chess.BLACK: "Black"}
 LINE_MIN, LINE_MAX = 4, 8  # plies of a line given to the model
 RECENT_SHOWN = 6           # plies of the move list given as moves
-KEY_WORDS, REGULAR_WORDS = 75, 35  # length of a text at a key moment and at a regular one
+FORMS = ("key", "event", "note", "quiet")  # the shape of a text, from the most to the least important moment
+WORDS = {"key": 75, "event": 35, "note": 20, "quiet": 25}  # at most this many words
+QUIET_OPENING_WORDS = 40   # a quiet text in the opening may take two sentences
+TIME_STEPS = (30, 60, 120, 300)  # s: crossing one of these on the clock is a "Time trouble" event
+TIME_WORDS = {30: "30 seconds", 60: "one minute", 120: "two minutes", 300: "five minutes"}
+STANDING_MEMORY = 10       # plies: who is better is not said again while it is unchanged within this many plies
+SKIP_PATTERN = 3           # passing on the same best option this many turns in a row is a pattern
+EARLIER = 2                # earlier texts given (the newest ones of the last EARLIER_PLIES plies)
+EARLIER_PLIES = 4
+OPENING_MAX_PLY = 30       # the opening is named up to this ply ...
+OPENING_AFTER = 4          # ... and this many plies after the game left the named lines
+OPENING_NEXT = 4           # named continuations given at most
 SWING = 0.15               # a change in the mover's practical chances this big is a key moment even without a mark
 TRAP_P = 0.08              # a ? or ?? move chosen by at least this many players is a trap
 TRAP_CONFIRM = 0.10        # ... and only if Stockfish's line after it is this much worse (0..1) for the mover
@@ -43,7 +61,8 @@ FAVOURED = 0.65            # practical chances (expected score) at which one sid
 MAIN_IDEA = 0.50           # a move this many players choose is the position's main idea
 MARK_SIGN = {"blunder": "??", "mistake": "?", "inaccuracy": "?!", "very_good": "!", "excellent": "!!"}
 # The icons a text may start with, only after a move without a mark (the mark shown above the text already says
-# blunder, mistake or great find): things the marks cannot say. Any other emoji is removed (icons()).
+# blunder, mistake or great find) and only in key and event texts: things the marks cannot say. The code chooses it
+# (icon_hint); every emoji the model writes is removed (finish()).
 ICONS = {"🔄": "the practical chances swung", "⏰": "time trouble", "🏁": "mate", "⚠️": "a threat the viewer should see",
          "🪤": "a trap", "🛟": "a rescue from a bad position"}
 EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿⌀-⏿⬀-⯿️‍]")
@@ -328,15 +347,13 @@ def icon_allowed(g, ply):
     return ply > 0 and played_mark(g, ply - 1) is None
 
 
-def icons(texts, allowed):
-    """Keep only the leading icon of the English text, if it is one of ICONS and allowed, and give every language the
-    same one; remove every other emoji."""
-    en = texts.get("en", "").lstrip()
-    lead = next((i for i in ICONS if en.startswith(i) or en.startswith(i.replace("️", ""))), None)
+def finish(texts, icon=None):
+    """The model's texts as shown: every emoji removed, curly apostrophes made straight, and the code's icon (or
+    none) put first in every language."""
     out = {}
     for lang, s in texts.items():
-        s = " ".join(EMOJI.sub("", s).split())
-        out[lang] = f"{lead} {s}" if lead and allowed else s
+        s = " ".join(EMOJI.sub("", s).split()).replace("’", "'").replace("‘", "'")
+        out[lang] = f"{icon} {s}" if icon else s
     return out
 
 
@@ -344,83 +361,135 @@ def es_of(wdl, white):
     return (wdl[0] if white else wdl[2]) + wdl[1] / 2
 
 
+def move_label(g, p):
+    """'14...Bd7': move p with its number."""
+    return f"{p // 2 + 1}{'.' if p % 2 == 0 else '...'}{g.sans[p]}"
+
+
 def moment(g, ply, a, ai, threat_size=None):
-    """(key, headline): what the text leads with, decided by the code so that the text and the marks agree. Key
-    moments (a forced mate, a marked move, a big swing) get a longer text. Without one, the first news found by
-    news(); without news, "No big change" and the text gives the computed SUMMARY."""
+    """(form, headline): what the text leads with and how long it is, decided by the code so that the text and the
+    marks agree. form (FORMS): key (a forced mate, a ?, ?? or ! move, a big swing, a decisive threat, a hard only
+    move), event (other news: news(), a clock crossing a threshold, the start, a Miss by a ? move), note (a ?!
+    move: what the better move would have done; no headline) or quiet (nothing new: no headline, the computed
+    SUMMARY). For a quiet text the headline is "No big change"."""
     now = ai.get("now") or {}
     side = lambda p: "White" if p % 2 == 0 else "Black"
     if now.get("mate") is not None and abs(now["mate"]) <= 5:
-        return True, f"{'White' if now['mate'] > 0 else 'Black'} has a forced mate."
+        return "key", f"{'White' if now['mate'] > 0 else 'Black'} has a forced mate."
     if ply == 0:
-        return False, "The game starts: say what kind of game to expect from the ratings and clocks."
-    last = f"{(ply - 1) // 2 + 1}{'.' if (ply - 1) % 2 == 0 else '...'}{g.sans[ply - 1]}"
+        return "event", "The game starts: say what kind of game to expect from the ratings and clocks."
+    last = move_label(g, ply - 1)
     mark = played_mark(g, ply - 1)
     who = side(ply - 1)
     if mark in ("blunder", "mistake") and ply >= 2 and played_mark(g, ply - 2) in ("blunder", "mistake"):
-        return True, f"Miss: {side(ply - 2)} had just gone wrong, and {last} by {who} does not punish it."
+        miss = f"Miss: {side(ply - 2)} had just gone wrong, and {last} by {who} does not punish it."
+        return ("key", miss) if mark == "blunder" else ("event", miss + " No exclamation mark.")
     if mark == "blunder":
-        return True, f"Blunder: {last} by {who}."
+        return "key", f"Blunder: {last} by {who}."
     if mark == "mistake":
-        return True, f"Mistake: {last} by {who}."
+        return "key", f"Mistake: {last} by {who}."
     if mark == "excellent":
-        return True, f"Excellent move: {last} by {who}, far better than players of this rating usually manage here."
+        return "key", f"Excellent move: {last} by {who}, far better than players of this rating usually manage here."
     if mark == "very_good":
-        return True, f"Very good move: {last} by {who}, clearly better than players of this rating usually manage here."
+        return "key", f"Very good move: {last} by {who}, clearly better than players of this rating usually manage here."
     t, prev = a["toby"], (g.analysis.get(ply - 1) or {}).get("toby")
     if prev and prev.get("wdl"):
         d = es_of(t["wdl"], (ply - 1) % 2 == 0) - es_of(prev["wdl"], (ply - 1) % 2 == 0)
         if abs(d) >= SWING:
-            return True, (f"Big swing: after {last}, {who}'s practical chances went {'up' if d > 0 else 'down'} a lot "
-                          "(the clocks, or a position that is hard for the opponent).")
+            return "key", (f"Big swing: after {last}, {who}'s practical chances went {'up' if d > 0 else 'down'} a lot "
+                           "(the clocks, or a position that is hard for the opponent).")
     if mark == "inaccuracy":
         b = best_option(prev) if prev else None
         if b and b["uci"] != g.moves[ply - 1]:
-            return False, (f"Inaccuracy: {last} by {who}; {b['san']} was a little better. Say in a few words what "
-                           f"{b['san']} would have done (from its line); do not say that {last} 'gives a little'.")
+            pat = skip_pattern(g, ply)
+            bn = move_name(chess.Board(g.fens[ply - 1]), b["san"])
+            if pat and pat["uci"] == b["uci"]:
+                return "note", (f"Inaccuracy: {last} by {who} again passes on {bn}. Say in one sentence that {who} "
+                                f"once more did not play {b['san']} and what it would have done (from its line).")
+            return "note", (f"Inaccuracy: {last} by {who}; {bn} was a little better. Say in one sentence what "
+                            f"{b['san']} would have done (from its line); do not say that {last} 'gives a little'.")
     found = news(g, ply, a, ai, threat_size)
     if found:
         return found
-    wc, bc = g.clocks_before(ply)
-    clk = wc if ply % 2 == 0 else bc
-    if clk is not None and clk < 300:
-        return False, f"Time trouble: {side(ply)} has under five minutes left."
-    return False, (f"No big change: say first, in a few words, that {last} changed little (the reader may not have "
-                   "seen earlier texts), then give the SUMMARY: who is better and why, and the main idea if there "
-                   "is one, otherwise that several plans are possible.")
+    crossed = time_crossed(g, ply)
+    if crossed:
+        return "event", f"Time trouble: {side(ply)} has under {TIME_WORDS[crossed]} left."
+    return "quiet", "No big change"
+
+
+def time_crossed(g, ply):
+    """The smallest of TIME_STEPS the clock of the side to move crossed since that side's previous move (clock before
+    that move >= T > clock now), or None."""
+    if ply < 1:
+        return None
+    i = 0 if ply % 2 == 0 else 1
+    now = g.clocks_before(ply)[i]
+    before = g.clocks_before(ply - 2)[i] if ply >= 2 else float(g.base)
+    if now is None or before is None:
+        return None
+    return next((s for s in TIME_STEPS if before >= s > now), None)
 
 
 def news(g, ply, a, ai, threat_size=None):
-    """(key, headline) of the first thing worth a headline in a position whose last move had no mark, or None: a
-    threat, the only move, a minefield, a confirmed trap, a hidden strong move, a move strong players choose."""
+    """(form, headline) of the first thing worth a headline in a position whose last move had no mark, or None: a
+    threat, the only move, a minefield, a confirmed trap, a hidden strong move, a move strong players choose. A
+    decisive threat and an only move few players find are key moments, the rest events."""
     t = a["toby"]
     board = chess.Board(g.fens[ply])
     stm, opp = SIDE[board.turn], SIDE[not board.turn]
     if threat_size in ("decisive", "large"):
-        return threat_size == "decisive", (f"Threat: {opp} threatens something (see THREAT); say what and how {stm} "
-                                           "can deal with it.")
+        return ("key" if threat_size == "decisive" else "event"), (
+            f"Threat: {opp} threatens something (see THREAT); say what and how {stm} can deal with it.")
     only = only_move(t)
     if only:
-        return only["p"] < 0.5, (f"Only move: {stm} must find {only['san']}; every other move is clearly worse."
-                                 + (" Few players at this level would find it." if only["p"] < 0.5 else ""))
+        return ("key" if only["p"] < 0.5 else "event"), (
+            f"Only move: {stm} must find {move_name(board, only['san'])}; every other move is clearly worse."
+            + (" Few players at this level would find it." if only["p"] < 0.5 else ""))
     if (t.get("mine") or 0) >= DANGER:
-        return False, (f"Danger: about {pct(t['mine'])} of players at this level would go wrong here. Name the natural "
-                       "move that fails and the move that holds.")
+        return "event", (f"Danger: about {pct(t['mine'])} of players at this level would go wrong here. Name the "
+                         "natural move that fails and the move that holds.")
     trap = confirmed_trap(board, t, ai)
     if trap and trap["p"] >= 0.20:
-        return False, (f"Trap: the natural {trap['san']} ({pct(trap['p'])} of players choose it) is a mistake; say "
-                       "what it allows.")
+        return "event", (f"Trap: the natural {move_name(board, trap['san'])} ({pct(trap['p'])} of players choose it) "
+                         "is a mistake; say what it allows.")
     for m in shown_arrows(t):
         if m.get("mark") in ("very_good", "excellent") and m["p"] < RARE:
-            return False, (f"Hidden chance: {m['san']} is clearly stronger than what most players choose here; "
-                           "say what it does.")
+            return "event", (f"Hidden chance: {move_name(board, m['san'])} is clearly stronger than what most players "
+                             "choose here; say what it does.")
     rating = player_rating(g, t, board.turn) if ply >= RATING_MIN_PLY else None
     for m in shown_arrows(t):
         r = rating_share(ai.get("curve"), m["uci"], rating)
         if r and r[0] < 2600 and r[2] - r[1] >= RATING_GAP and m.get("mark") not in NEGATIVE:
-            return False, (f"Strong players' move: {m['san']} is chosen by {pct(r[1])} of players rated about {r[0]} "
-                           f"but {pct(r[2])} of players rated 2600; say what it does.")
+            return "event", (f"Strong players' move: {move_name(board, m['san'])} is chosen by {pct(r[1])} of players "
+                             f"rated about {r[0]} but {pct(r[2])} of players rated 2600; say what it does.")
     return None
+
+
+def skip_pattern(g, ply):
+    """A move the side that just moved keeps passing on: its best option (the same move, uci) in each of its last
+    turns (ply-1, ply-3, ...) that it did not play, at least SKIP_PATTERN turns in a row, and still legal for it.
+    {uci, san, side, n, since} (since: the move number of the first of these turns) or None."""
+    if ply < 1:
+        return None
+    t = (g.analysis.get(ply - 1) or {}).get("toby")
+    b = best_option(t) if t and t.get("final") else None
+    if not b or b["uci"] == g.moves[ply - 1]:
+        return None
+    n, p, first = 0, ply - 1, None
+    while p >= 0:
+        tp = (g.analysis.get(p) or {}).get("toby")
+        bp = best_option(tp) if tp and tp.get("final") else None
+        if not bp or bp["uci"] != b["uci"] or g.moves[p] == b["uci"]:
+            break
+        n, first, p = n + 1, p, p - 2
+    if n < SKIP_PATTERN:
+        return None
+    now = chess.Board(g.fens[ply])
+    if not now.is_check():  # the mover could still play it next turn
+        now.push(chess.Move.null())
+        if chess.Move.from_uci(b["uci"]) not in now.legal_moves:
+            return None
+    return {"uci": b["uci"], "san": b["san"], "side": SIDE[(ply - 1) % 2 == 0], "n": n, "since": first // 2 + 1}
 
 
 def only_move(t):
@@ -438,33 +507,57 @@ def player_rating(g, t, white):
     return (g.white if white else g.black).get("elo")
 
 
-def summary_lines(g, ply, a, ai):
-    """Who is better and why, and the main idea or "several plans" (computed), for a position without news."""
+def standing(g, ply, a, ai):
+    """(key, line): who is better in practice and why. key: "even", or the favoured side and the kinds of reasons
+    (material, rating, clock, objective), e.g. "White:clock,material", so that an unchanged standing is not told
+    again (standing memory)."""
     t = a["toby"]
     board = chess.Board(g.fens[ply])
-    out = []
     w_es = es_of(t["wdl"], True)
     if 1 - FAVOURED < w_es < FAVOURED:
-        out.append("Standing: the practical chances are about even.")
-    else:
-        fav = chess.WHITE if w_es >= FAVOURED else chess.BLACK
-        why = []
-        m = material(board)
-        diff = (m[True] - m[False]) * (1 if fav else -1)
-        if diff >= 2:
-            why.append(f"{SIDE[fav]} has more material (+{diff})")
-        rw, rb = player_rating(g, t, True), player_rating(g, t, False)
-        if rw and rb and ((rw - rb) if fav else (rb - rw)) >= 100:
-            why.append(f"{SIDE[fav]} is rated {abs(rw - rb)} points higher")
-        wc, bc = g.clocks_before(ply)
-        mine, theirs = (wc, bc) if fav else (bc, wc)
-        if theirs is not None and mine is not None and theirs < 1200 and theirs * 2 < mine:
-            why.append(f"{SIDE[not fav]} has much less time ({clock_text(theirs)})")
-        now = ai.get("now")
-        if now and now.get("wp") is not None and 0.35 <= now["wp"] <= 0.65:
-            why.append(f"with perfect play it is about level, but {SIDE[not fav]}'s position is harder to play")
-        out.append(f"Standing: {SIDE[fav]} is clearly favoured in practice"
-                   + (": " + "; ".join(why) + "." if why else " (no single reason in the facts; do not invent one)."))
+        return "even", "Standing: the practical chances are about even."
+    fav = chess.WHITE if w_es >= FAVOURED else chess.BLACK
+    why, kinds = [], []
+    m = material(board)
+    diff = (m[True] - m[False]) * (1 if fav else -1)
+    if diff >= 2:
+        why.append(f"{SIDE[fav]} has more material (+{diff})")
+        kinds.append("material")
+    rw, rb = player_rating(g, t, True), player_rating(g, t, False)
+    if ply >= RATING_MIN_PLY and rw and rb and ((rw - rb) if fav else (rb - rw)) >= 100:
+        why.append(f"{SIDE[fav]} is rated {abs(rw - rb)} points higher")
+        kinds.append("rating")
+    wc, bc = g.clocks_before(ply)
+    mine, theirs = (wc, bc) if fav else (bc, wc)
+    if theirs is not None and mine is not None and theirs < 1200 and theirs * 2 < mine:
+        why.append(f"{SIDE[not fav]} has much less time ({clock_text(theirs)})")
+        kinds.append("clock")
+    now = ai.get("now")
+    if now and now.get("wp") is not None and 0.35 <= now["wp"] <= 0.65:
+        why.append(f"with perfect play it is about level, but {SIDE[not fav]}'s position is harder to play")
+        kinds.append("objective")
+    key = f"{SIDE[fav]}:{','.join(sorted(kinds))}"
+    return key, (f"Standing: {SIDE[fav]} is clearly favoured in practice"
+                 + (": " + "; ".join(why) + "." if why else " (no single reason in the facts; do not invent one)."))
+
+
+def earlier_standing(g, ply):
+    """The standing key stored with the newest earlier text within STANDING_MEMORY plies, or None."""
+    for p in range(ply - 1, max(-1, ply - 1 - STANDING_MEMORY), -1):
+        s = ((g.analysis.get(p) or {}).get("llm") or {}).get("standing")
+        if s:
+            return s
+    return None
+
+
+def summary_lines(g, ply, a, ai):
+    """(lines, standing key or None): who is better and why (only when it changed: standing memory), and the main
+    idea or "several plans" (computed), for a quiet text. The key is returned only when the standing is told."""
+    t = a["toby"]
+    board = chess.Board(g.fens[ply])
+    key, line = standing(g, ply, a, ai)
+    told = key != earlier_standing(g, ply)
+    out = [line if told else "Standing: unchanged; do not say who is better."]
     moves = sorted(t.get("moves") or [], key=lambda m: -m["p"])
     if moves and moves[0]["p"] >= MAIN_IDEA:
         out.append(f"Main idea: most players here play {move_name(board, moves[0]['san'])} "
@@ -473,7 +566,59 @@ def summary_lines(g, ply, a, ai):
         top = ", ".join(f"{m['san']} {pct(m['p'])}" for m in moves[:3])
         out.append(f"No single plan: the players split between several moves ({top}); say that several plans are "
                    "possible, without naming a favourite.")
+    return out, (key if told else None)
+
+
+def opening_lines(g, ply, t):
+    """OPENING facts (openings.py): the name of the opening while the position is named or at most OPENING_AFTER
+    plies after the last named one (up to OPENING_MAX_PLY), and the moves of the side to move that lead to a named
+    position, by how often players choose them. [] otherwise."""
+    if ply > OPENING_MAX_PLY:
+        return []
+    found = None
+    for p in range(ply, max(-1, ply - 1 - OPENING_AFTER), -1):
+        nm = openings.name(chess.Board(g.fens[p]))
+        if nm:
+            found = (p, nm)
+            break
+    if not found:
+        return []
+    p, (eco, name) = found
+    s = f"OPENING: {name} ({eco})"
+    if p < ply:
+        s += f"; the game left the named lines with {move_name(chess.Board(g.fens[p]), g.sans[p])}"
+    out = [s + "."]
+    board = chess.Board(g.fens[ply])
+    nxt = []
+    for m in sorted((t or {}).get("moves") or [], key=lambda m: -m["p"]):
+        b = board.copy()
+        mv = chess.Move.from_uci(m["uci"])
+        if mv not in b.legal_moves:
+            continue
+        b.push(mv)
+        nm = openings.name(b)
+        if nm:
+            mk = m.get("mark")
+            nxt.append(f"{move_name(board, m['san'])} -> {nm[1]}, chosen by {pct(m['p'])} at this level"
+                       + (f", marked {MARK_SIGN[mk]}" if mk else ""))
+        if len(nxt) >= OPENING_NEXT:
+            break
+    if nxt:
+        out.append("Named continuations: " + "; ".join(nxt) + ".")
     return out
+
+
+def earlier_texts(g, ply):
+    """[(label, English text)] of the newest EARLIER texts in the last EARLIER_PLIES plies, oldest first."""
+    out = []
+    for p in range(ply - 1, max(-1, ply - 1 - EARLIER_PLIES), -1):
+        e = (g.analysis.get(p) or {}).get("llm") or {}
+        if e.get("text"):
+            label = f"after {move_label(g, p - 1)}" if p > 0 else "at the start"
+            out.append((label, e["text"]))
+        if len(out) >= EARLIER:
+            break
+    return out[::-1]
 
 
 def objective_text(ai, t, white_to_move):
@@ -503,8 +648,23 @@ def off_list_text(t):
 
 # ---- the whole block --------------------------------------------------------------------------------------------------
 def facts(g, ply, a, ai):
-    """The facts for the coach text of position ply: STORY, LAST MOVE, POSITION, THREAT, ARROWS ON THE BOARD, the
-    line, PRACTICAL (with a SUMMARY when the position has no news), then the headline, the length and the icon.
+    """The facts text for the coach text of position ply (brief()["text"])."""
+    return brief(g, ply, a, ai)["text"]
+
+
+FORM_TASK = {
+    "key": "Form: KEY. The headline, then up to two short sentences; at most 75 words.",
+    "event": "Form: EVENT. The headline, then one reason; at most 35 words.",
+    "note": ("Form: NOTE. One sentence, at most 20 words, no headline and no exclamation mark: what the better move "
+             "would have done."),
+}
+
+
+def brief(g, ply, a, ai):
+    """Everything the coach text of position ply is written from: {text, form, icon, standing}.
+    text: STORY, LAST MOVE, POSITION, OPENING, THREAT, ARROWS ON THE BOARD, the line, PRACTICAL (with a SUMMARY in a
+    quiet text), EARLIER TEXTS, then the headline and the form (moment()). icon: the icon the code puts first (key and
+    event texts only), or None. standing: the standing key told in a quiet text (kept with the text), or None.
     a: the position's analysis (Toby's final answer); ai: its Stockfish lines and graph (pipeline.coach_searches)."""
     t = a["toby"]
     board = chess.Board(g.fens[ply])
@@ -512,7 +672,7 @@ def facts(g, ply, a, ai):
     stm = SIDE[board.turn]
     wc, bc = g.clocks_before(ply)
     tl, size = threat_lines(board, ai.get("now"), ai["threat"]) if "threat" in ai else ([], None)
-    key, head = moment(g, ply, a, ai, size)
+    form, head = moment(g, ply, a, ai, size)
     out = ["STORY",
            f"White: rated {g.white.get('elo') or 'unrated'}, clock {clock_text(wc)}. "
            f"Black: rated {g.black.get('elo') or 'unrated'}, clock {clock_text(bc)}. "
@@ -554,6 +714,10 @@ def facts(g, ply, a, ai):
                     if mated != before.turn and gain >= -1:  # a line that does not contradict the mark
                         s += f": {line_text(before, bl)}"
                 out.append(s + ".")
+        pat = skip_pattern(g, ply)
+        if pat:
+            out.append(f"Pattern: {pat['side']} has passed on {pat['san']} for {pat['n']} moves in a row (since move "
+                       f"{pat['since']}); say it once as a pattern, not as fresh advice.")
         if line and played_mark(g, ply - 1) in NEGATIVE:
             net, mated, _ = line_gain(board, line)
             gain = net if wtm else -net
@@ -567,6 +731,10 @@ def facts(g, ply, a, ai):
     obj = objective_text(ai, t, wtm)
     if obj:
         out.append(obj)
+
+    op = opening_lines(g, ply, t)
+    if op:
+        out += ["", "OPENING (from the opening table; name no other opening or variation)"] + op
 
     if tl:
         out += ["", "THREAT"] + tl
@@ -610,36 +778,45 @@ def facts(g, ply, a, ai):
     prev = (g.analysis.get(ply - 1) or {}).get("toby") if ply > 0 else None
     if prev and prev.get("wdl") and max(abs(x - y) for x, y in zip(prev["wdl"], t["wdl"])) >= 0.10:
         out.append("They changed a lot with the last move.")
-    if head.startswith(("No big change", "Time trouble")):
-        out += ["", "SUMMARY (computed)"] + summary_lines(g, ply, a, ai)
+    told = None
+    if form == "quiet":
+        lines, told = summary_lines(g, ply, a, ai)
+        out += ["", "SUMMARY (computed)"] + lines
 
-    out += ["", f"Headline (what the first sentence names): {head}",
-            f"Moment: {'KEY' if key else 'REGULAR'}; length: at most {KEY_WORDS if key else REGULAR_WORDS} words."]
-    if icon_allowed(g, ply):
-        hint = icon_hint(g, ply, a, ai, head, size)
-        if hint:
-            out.append(f"Icon: start the text with {hint} ({ICONS[hint]}).")
-        else:
-            out.append("Icon: start the text with one of these when it fits the headline: "
-                       + "; ".join(f"{i} {m}" for i, m in ICONS.items()) + ". Otherwise no icon.")
+    earlier = earlier_texts(g, ply)
+    if earlier:
+        out += ["", "EARLIER TEXTS (the reader may not have seen them)"]
+        out += [f"- {label}: \"{' '.join(EMOJI.sub('', s).split())}\"" for label, s in earlier]
+
+    out.append("")
+    if form in FORM_TASK:
+        out.append(("Task" if form == "note" else "Headline (what the first sentence names)") + f": {head}")
+        out.append(FORM_TASK[form])
     else:
-        out.append("Icon: none (the move's mark is shown next to the text).")
-    return "\n".join(out)
+        words = QUIET_OPENING_WORDS if op else WORDS["quiet"]
+        out.append("Headline: none (the page shows \"No big change\" above the text); do not say that the last move "
+                   "changed little.")
+        out.append("Form: QUIET. " + (f"One or two sentences, at most {words} words" if op
+                                      else f"One sentence, at most {words} words")
+                   + ": the main idea or that several plans are possible (SUMMARY), the pattern if one is given"
+                   + (", or the opening (OPENING)" if op else "")
+                   + "; who is better only when SUMMARY gives it.")
+    icon = icon_hint(g, ply, a, ai, head) if form in ("key", "event") and icon_allowed(g, ply) else None
+    return {"text": "\n".join(out), "form": form, "icon": icon, "standing": told}
 
 
-def icon_hint(g, ply, a, ai, head, threat_size):
-    """The icon the code suggests (or None), from facts it is sure of."""
-    now, t = ai.get("now") or {}, a["toby"]
-    if now.get("mate") is not None and abs(now["mate"]) <= 5:
+def icon_hint(g, ply, a, ai, head):
+    """The icon of a key or event text (or None), from its headline and facts the code is sure of."""
+    t = a["toby"]
+    if head.endswith("has a forced mate."):
         return "🏁"
-    if threat_size in ("decisive", "large"):
+    if head.startswith("Threat"):
         return "⚠️"
     if head.startswith("Big swing"):
         return "🔄"
     if head.startswith("Time trouble"):
         return "⏰"
-    trap = confirmed_trap(chess.Board(g.fens[ply]), t, ai)
-    if trap and trap["p"] >= 0.20:
+    if head.startswith("Trap"):
         return "🪤"
     prev = (g.analysis.get(ply - 1) or {}).get("toby") if ply > 0 else None
     if prev and prev.get("wdl") and t.get("wdl"):

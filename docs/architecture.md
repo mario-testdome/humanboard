@@ -206,15 +206,38 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   only when its Stockfish line confirms Toby's mark, and a line that contradicts the mark it should explain is left
   out. A line that keeps material level says nothing about it. No engine numbers: what Stockfish thinks with perfect
   play is said in words only when it differs from the practical chances. Player names are never sent.
-- **Moment.** The program chooses what the text leads with: a key moment (a forced mate, a marked move, a big swing;
-  up to 75 words), else the first news it finds (a threat, the only move, a minefield of 30 % or more, a confirmed
-  trap, a hidden ! or !! move, a move far more common among strong players), else time trouble, else "No big change"
-  with a computed summary: who is better and why (material, rating, clock, a position harder to play than it is), and
-  the main idea (a move half the players choose) or "several plans are possible" (up to 35 words). It also decides
-  whether an icon is allowed.
-- **Style.** Like a commentator: a headline (the news), then at most two supporting points. The widget shows the last
-  move's mark ("?? Blunder") above the text. After a move without a mark the text may start with one icon from a fixed
-  list (`facts.ICONS`); the program removes any other emoji and gives every language the English text's icon.
+- **Form** (`facts.moment`). The program chooses what the text leads with and its shape, which follows the
+  importance of the moment:
+  - *key* (a forced mate, a ? or ?? move, a ! or !! move, a big swing, a decisive threat, an only move fewer than half
+    the players find): a headline and up to two sentences, at most 75 words;
+  - *event* (a large threat, a common only move, a minefield of 30 % or more, a confirmed trap, a hidden ! or !! move,
+    a move far more common among strong players, the clock of the player to move crossing 5 min, 2 min, 1 min or 30 s
+    since that player's previous move, the start of the game, a Miss by a ? move): a headline and one reason, at most
+    35 words;
+  - *note* (a ?! move): one sentence of at most 20 words, no headline, on what the better move would have done;
+  - *quiet* (nothing else): no headline, one sentence of at most 25 words (two and 40 words in the opening): the main
+    idea (a move half the players choose) or "several plans are possible", a repeated pattern or the opening; who is
+    better and why (material, rating from half-move 16, clock, a position harder to play than it is) only when that
+    changed.
+  The form is stored with the text (`form` in every `llm`/`llm_<lang>` entry) and reaches the page with it.
+- **Memory.** A quiet text tells who is better only when the standing (the favoured side or "even" and the kinds of
+  reasons) differs from the one stored with the newest earlier text that told it, within 10 half-moves (`standing` in
+  the `llm` entry). A best option the side that moved passed on three or more turns in a row (and can still play) is
+  given as a pattern, to be said once. The English texts of up to two of the last four half-moves are given as
+  EARLIER TEXTS, so that the text does not repeat them but still makes sense alone. Clock: Toby's clocked move
+  distribution differs from the clock-free "moves by rating" curve by 15 points or more in only 1 of ~1,460
+  move/position pairs of the demo games (even under 2 minutes), so there is no "time changes the move choice" fact.
+- **Openings** (`openings.py`). Up to half-move 30, while the position is named or at most 4 half-moves after the last
+  named one, the facts give the opening's name and ECO code and the moves of the side to move that lead to other
+  named positions, with how often players choose them. The names come from the Lichess opening table
+  (`data/openings/{a,b,c,d,e}.tsv` from https://github.com/lichess-org/chess-openings, CC0 / public domain), looked up
+  by position (EPD), so transpositions are found. The model may name only that opening and its typical idea.
+- **Style.** Like a commentator: a headline (the news), then the supporting points. Moves are written with their
+  number ("14...Bd7"), in American spelling. The widget shows the last move's mark ("?? Blunder") above the text, or a
+  small grey "No big change" for a quiet text; the first sentence is bold only in key and event texts. The icon
+  (`facts.ICONS`: mate, threat, swing, time, trap, rescue) is chosen by the program (`facts.icon_hint`), only for key
+  and event texts after a move without a mark; the program removes every emoji the model writes, makes curly
+  apostrophes straight and puts the icon first in every language.
 - **Output.** There is no validator and no template: if the API fails, there is no key, or the daily cap is reached,
   the tab says "AI not available right now".
 - **Languages.** The prompts are in English. One call returns a JSON object with the English text and a faithful
@@ -242,8 +265,9 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 - **Making a pack** (on a strong machine):
   - `python -m humanboard.demo build` runs Toby on every position;
   - `python -m humanboard.demo convert` makes a version 2 pack from a version 1 pack, keeping its AI texts;
-  - `python -m humanboard.demo ai [--limit-usd 5] [--redo]` adds the coach texts (with the Stockfish searches a live
-    server would make). It is resumable and saves every 50 calls.
+  - `python -m humanboard.demo ai [--limit-usd 5] [--redo] [--only 4,7]` adds the coach texts (with the Stockfish
+    searches a live server would make), each game's positions in order so that every text sees the earlier ones
+    (games side by side); `--only` takes pack game indices from 0. It is resumable and saves every 50 calls.
 
 ## Widget
 

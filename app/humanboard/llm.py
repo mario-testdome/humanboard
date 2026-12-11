@@ -15,7 +15,7 @@ from pathlib import Path
 import aiohttp
 
 from . import constants as C
-from .facts import facts, icon_allowed, icons
+from .facts import brief, finish
 
 log = logging.getLogger("llm")
 APP = Path(__file__).resolve().parent.parent
@@ -143,16 +143,18 @@ class Coach:
         return text, cost
 
     async def write(self, g, ply, a, ai):
-        """The coach text of position ply of game g in every language: {lang: {text, usd?, ms}}, or None when the
-        AI coach is not available (no key, the daily cap reached, the call failed)."""
+        """The coach text of position ply of game g in every language: {lang: {text, form, ms, usd?, standing?}}
+        (form: facts.FORMS, for the page; usd and standing in the English entry), or None when the AI coach is not
+        available (no key, the daily cap reached, the call failed)."""
         if not self.key and not self.fake:
             return None
         if self.today_spent() >= self.cap:
             self.stats["over_cap"] += 1
             return None
         t0 = time.time()
+        b = brief(g, ply, a, ai)
         try:
-            text, cost = await self.call(facts(g, ply, a, ai))
+            text, cost = await self.call(b["text"])
         except Exception as e:
             self.stats["errors"] += 1
             log.warning("llm call failed: %s", e)
@@ -160,8 +162,12 @@ class Coach:
         self.stats["done"] += 1
         ms = round((time.time() - t0) * 1000)
         out = {}
-        for i, (lang, s) in enumerate(icons(self.split(text), icon_allowed(g, ply)).items()):
-            out[lang] = {"text": s, "ms": ms, **({"usd": round(cost, 5)} if i == 0 else {})}
+        for lang, s in finish(self.split(text), b["icon"]).items():
+            out[lang] = {"text": s, "form": b["form"], "ms": ms}
+            if lang == "en":
+                out[lang]["usd"] = round(cost, 5)
+                if b["standing"]:
+                    out[lang]["standing"] = b["standing"]  # standing memory (facts.summary_lines)
         return out
 
     def status(self):

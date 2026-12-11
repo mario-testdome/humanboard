@@ -144,6 +144,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .ai-flag.very_good { background: var(--m-very-good); }
 .ai-flag.excellent { background: var(--m-excellent); }
 .ai-flag.inaccuracy { background: none; padding: 0; font-size: 12px; color: var(--m-inaccuracy-text); }
+.ai-flag.quiet { background: none; padding: 0; font-size: 12px; color: var(--muted); }
 .ai-text { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink); }
 .ai-text b.san { font-weight: 700; white-space: nowrap; }
 /* the first sentence of an AI text: the coach's headline on its own line, a tap's verdict in bold */

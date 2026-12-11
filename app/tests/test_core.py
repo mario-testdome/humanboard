@@ -435,13 +435,154 @@ def test_one_ai_call_answers_in_every_language():
     assert d.split("Plain text.") == {"en": "Plain text."}
 
 
-def test_coach_icons_only_from_the_list_and_the_same_in_every_language():
-    from humanboard.facts import icons
-    t = {"en": "⏰ Black has under five minutes. 🔥 Wow.", "hr": "⏰ Crni ima manje od pet minuta. 🔥"}
-    assert icons(t, True) == {"en": "⏰ Black has under five minutes. Wow.", "hr": "⏰ Crni ima manje od pet minuta."}
-    assert icons(t, False)["en"] == "Black has under five minutes. Wow."
-    assert icons({"en": "⚠ Qxb7 hangs.", "hr": "Qxb7 visi."}, True)["hr"] == "⚠️ Qxb7 visi."
-    assert icons({"en": "🔥 Great.", "hr": "🔥 Sjajno."}, True) == {"en": "Great.", "hr": "Sjajno."}
+def test_coach_icon_comes_from_the_code_and_the_model_writes_none():
+    from humanboard.facts import finish
+    t = {"en": "⏰ Black’s clock runs low. 🔥 Wow.", "hr": "⏰ Crni ima manje od pet minuta. 🔥"}
+    assert finish(t, "⏰") == {"en": "⏰ Black's clock runs low. Wow.", "hr": "⏰ Crni ima manje od pet minuta."}
+    assert finish(t)["en"] == "Black's clock runs low. Wow."
+
+
+def toby_pos(best, played=None, mark=None, p_best=0.3):
+    """A final Toby answer whose best option is best (uci, san); played: (uci, san) of the move played from here."""
+    moves = [{"uci": best[0], "san": best[1], "p": p_best, "es": 0.60, "cls": "good"}]
+    t = {"final": True, "wdl": [0.3, 0.4, 0.3], "nMoves": 20, "moves": moves}
+    if played and played[0] != best[0]:
+        moves.append({"uci": played[0], "san": played[1], "p": 0.5, "es": 0.55, "cls": "good"})
+        t["played"] = {"uci": played[0], "san": played[1], **({"mark": mark} if mark else {})}
+    return t
+
+
+def skip_game(mark=None):
+    """1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6 4.Nc3: White's best option was d4 at moves 2, 3 and 4 and was never played."""
+    t = tournament()
+    uci = ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "b1c3"]
+    g, _, _ = t.upsert(0, {"group": "A"}, pgn(uci))
+    for ply in range(len(uci) + 1):
+        if ply in (2, 4, 6):
+            g.analysis[ply] = {"fen": g.fens[ply], "toby": toby_pos(("d2d4", "d4"), (uci[ply], g.sans[ply]),
+                                                                    mark if ply == 6 else None)}
+        else:
+            nxt = (uci[ply], g.sans[ply]) if ply < len(uci) else ("a7a6", "a6")
+            g.analysis[ply] = {"fen": g.fens[ply], "toby": toby_pos(nxt, nxt, p_best=0.6)}
+    return g
+
+
+def test_coach_form_follows_the_importance_of_the_moment(monkeypatch):
+    from humanboard import facts as F
+    from humanboard.facts import brief, moment
+    t, g = coach_game("f2f3")
+    assert moment(g, 1, g.analysis[1], {}) == ("key", "Blunder: 1.f3 by White.")
+    assert brief(g, 1, g.analysis[1], {})["icon"] is None  # the mark is shown: no icon
+    t, g = coach_game("e2e4")
+    b = brief(g, 2, g.analysis[2], {})
+    assert b["form"] == "quiet" and b["icon"] is None and "changed little" in b["text"]  # only as "do not say"
+    assert "Form: QUIET. One or two sentences, at most 40 words" in b["text"]  # 1.e4 e5 is a named opening
+    monkeypatch.setattr(F, "OPENING_MAX_PLY", -1)
+    b = brief(g, 2, g.analysis[2], {})
+    assert "Form: QUIET. One sentence, at most 25 words" in b["text"] and "SUMMARY (computed)" in b["text"]
+    assert moment(g, 0, g.analysis[0], {})[0] == "event"
+    # a ?! move: a note about the better move, no headline
+    g = skip_game("inaccuracy")
+    form, head = moment(g, 7, g.analysis[7], {})
+    assert form == "note" and "again passes on White's 4.d4" in head
+    # a Miss by a ? move is an event without an exclamation mark; by a ?? move it stays key
+    g.analysis[5]["toby"] = toby_pos(("a7a6", "a6"), ("g8f6", "Nf6"), "mistake")
+    g.analysis[6]["toby"]["played"]["mark"] = "mistake"
+    form, head = moment(g, 7, g.analysis[7], {})
+    assert form == "event" and head.startswith("Miss") and "No exclamation mark" in head
+    g.analysis[6]["toby"]["played"]["mark"] = "blunder"
+    assert moment(g, 7, g.analysis[7], {})[0] == "key"
+
+
+def test_time_trouble_only_when_a_threshold_is_crossed():
+    from humanboard.facts import moment, time_crossed
+    g = skip_game()
+    g.clocks = [5000, 5000, 250, 5000, 5000, 5000, 5000]
+    assert time_crossed(g, 4) == 300  # White: 5000 before its previous move, 250 now
+    g.clocks[2] = 100
+    assert time_crossed(g, 4) == 120  # the smallest threshold crossed
+    g.clocks[0] = 110
+    assert time_crossed(g, 4) is None  # was already under two minutes and stays above one
+    t, g = coach_game("e2e4")
+    assert moment(g, 2, g.analysis[2], {})[0] == "quiet"
+    g.clocks[0] = 250  # White crossed five minutes with 1.e4
+    assert moment(g, 2, g.analysis[2], {}) == ("event", "Time trouble: White has under five minutes left.")
+
+
+def test_standing_is_told_again_only_when_it_changed():
+    from humanboard.facts import brief
+    t, g = coach_game("e2e4")
+    b = brief(g, 2, g.analysis[2], {})
+    assert b["standing"] == "even" and "Standing: the practical chances are about even." in b["text"]
+    g.analysis[1]["llm"] = {"text": "Black has several plans.", "standing": "even"}
+    b = brief(g, 2, g.analysis[2], {})
+    assert b["standing"] is None and "Standing: unchanged; do not say who is better." in b["text"]
+    g.analysis[1]["llm"]["standing"] = "White:material"
+    assert brief(g, 2, g.analysis[2], {})["standing"] == "even"
+
+
+def test_rating_is_no_reason_in_the_opening():
+    from humanboard.facts import standing
+    t, g = coach_game("e2e4")
+    g.white["elo"], g.black["elo"] = 2400, 1800
+    a = {"toby": dict(g.analysis[2]["toby"], wdl=[0.7, 0.2, 0.1], ratings=[2400, 1800])}
+    key, line = standing(g, 2, a, {})
+    assert key == "White:" and "rated" not in line
+
+
+def test_a_move_passed_on_again_and_again_is_a_pattern():
+    from humanboard.facts import facts, skip_pattern
+    g = skip_game()
+    pat = skip_pattern(g, 7)
+    assert pat == {"uci": "d2d4", "san": "d4", "side": "White", "n": 3, "since": 2}
+    assert "Pattern: White has passed on d4 for 3 moves in a row (since move 2)" in facts(g, 7, g.analysis[7], {})
+    g.analysis[2]["toby"] = toby_pos(("c2c3", "c3"), ("g1f3", "Nf3"))  # only twice in a row
+    assert skip_pattern(g, 7) is None
+
+
+def test_openings_are_named_from_the_table():
+    from humanboard import openings
+    from humanboard.facts import facts, opening_lines
+    b = chess.Board()
+    for san in ("e4", "e5", "Nf3", "Nc6", "Bb5"):
+        b.push_san(san)
+    assert openings.name(b) == ("C60", "Ruy Lopez")
+    assert openings.san_moves("1. e4 e5 2. Nf3") == ["e4", "e5", "Nf3"]
+    g = skip_game()
+    lines = opening_lines(g, 6, g.analysis[6]["toby"])
+    assert lines[0].startswith("OPENING: Italian Game: Two Knights Defense (C55)")
+    # Nc3 is a named continuation (Italian Game: Two Knights Defense, ... or a four knights line)
+    assert lines[1].startswith("Named continuations: White's 4.") and "->" in lines[1]
+    text = facts(g, 7, g.analysis[7], {})
+    assert "OPENING (from the opening table" in text and "Form: QUIET. One or two sentences, at most 40" in text
+    # out of the named lines for more than OPENING_AFTER plies, or after OPENING_MAX_PLY: nothing
+    assert opening_lines(g, 31, {}) == []
+
+
+def test_earlier_texts_are_given_newest_two_of_the_last_four_plies():
+    from humanboard.facts import facts
+    g = skip_game()
+    for p, s in ((1, "one"), (3, "⚠️ three"), (5, "five"), (6, "six")):
+        g.analysis[p]["llm"] = {"text": s}
+    text = facts(g, 7, g.analysis[7], {})
+    assert 'EARLIER TEXTS' in text and '- after 3.Bc4: "five"' in text and '- after 3...Nf6: "six"' in text
+    assert '"three"' not in text and '"one"' not in text
+
+
+def test_coach_text_keeps_its_form_and_standing():
+    from humanboard.llm import Coach
+    t, g = coach_game("e2e4")
+    c = Coach.__new__(Coach)
+    c.langs, c.page_langs, c.key, c.fake, c.cap = {"en": "English", "hr": "Croatian"}, ["en", "hr"], "k", None, 10
+    c.spent, c.stats = {}, {"done": 0, "errors": 0, "over_cap": 0}
+
+    async def call(user, system=None):
+        return '{"en": "White’s plans: several.", "hr": "Bijeli ima više planova."}', 0.001
+    c.call = call
+    out = asyncio.run(c.write(g, 2, g.analysis[2], {}))
+    assert out["en"] == {"text": "White's plans: several.", "form": "quiet", "ms": out["en"]["ms"], "usd": 0.001,
+                         "standing": "even"}
+    assert out["hr"]["form"] == "quiet" and "standing" not in out["hr"]
 
 
 def test_coach_endpoint_says_when_the_ai_is_not_available():

@@ -14,6 +14,7 @@ How to read the facts (they come in sections, in the order a strong player think
 - ARROWS ON THE BOARD lists exactly the arrows the reader sees for the player to move, each with its mark and its role (the most common move, the only move, a strong move few players find, a trap). Recommend only a move without a mark or with ! or !!; a move marked ?!, ? or ?? is never a suggestion. A ! or !! arrow is news worth a sentence. Call a move a trap only when its role says so, and explain a ? or ?? only with a line given for it. Never call a move "the best move"; say what it does.
 - "Chosen by X% of players rated about R, Y% of players rated 2600" tells how much the move depends on strength; use it in words ("a move strong players find") when it makes the point.
 - SUMMARY (only when nothing new happened) says who is better and why, and whether there is one main idea or several plans. Use only its reasons; if it says there is no single reason, do not invent one.
+- OPENING (early in the game) names the opening from an opening table and the moves that lead to other named lines. EARLIER TEXTS are what the reader may already have read.
 - A line is given as moves with their side ("White 23.Rc3, Black 23...Bb7, ...") followed by its outcome (who wins what, mate, a forcing line). Use the outcome instead of reading the moves yourself; when a line has no outcome, describe only the idea of its first move. A plan or idea is only what these lines show; never invent a longer plan or a goal. The moves after the first one in a line are the opponent's replies and the follow-up, never other options for the player to move.
 - The lines and the threat are your only source for captures, checks, double attacks and what happens next.
 
@@ -28,10 +29,10 @@ Your job is narrow (the approach Take Take Take describes: analysis first, langu
 - Keep the quality of a move apart from how hard it is to find: a best move that few players at this level would see is worth saying; so is a natural move that is a mistake.
 
 Rules:
-- Base every concrete claim on the facts and the position given. Read the piece list and the material line carefully; do not invent pieces, threats, tactics or opening names. If you are not sure about a tactic, describe the idea in general terms instead.
+- Base every concrete claim on the facts and the position given. Read the piece list and the material line carefully; do not invent pieces, threats or tactics, and name an opening only as OPENING gives it. If you are not sure about a tactic, describe the idea in general terms instead.
 - Name moves only in standard SAN as given, and only moves that appear in the facts. Say who plays every move you name ("White's Rc3", "Black answers Bb7"); never write two moves of different sides as if they were choices of one player ("Be7 ..., while Nd5 ..."). Refer to the players only as White and Black, never by name, and never use he, she, his or her for a player.
 - Use at most one number, and only when it makes a point (for example how much time is left). Do not repeat numbers the reader already sees next to your text.
-- No greetings, no hedging phrases, no markdown, no emojis (except an icon the facts allow).
+- No greetings, no hedging phrases, no markdown, no emojis.
 - Lead with the news, like a match commentator: the first words say what happened or what matters, the explanation comes after. Never start with "Most players at this level", "The natural", "In practice" or "This move"; say how common a move is only when that is the point.
 - Every sentence must tell the reader something they could not see at a glance. Skip filler: no listing of candidate moves with generic labels ("X is also a sound choice", "Y is playable"), no describing what a move obviously does ("looks like a retreat", "develops a piece"), no "the position is balanced" without saying why. Never write that material stays level or that nobody wins material, that a side "is pressing" or "can press" without saying what it attacks, or that a move "gives the opponent a little more room" or "some chances": the mark above the text already says that.
 

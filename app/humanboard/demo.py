@@ -335,16 +335,18 @@ def convert(old):
             b = {"fen": a["fen"], "toby": nt}
             for k, v in a.items():
                 if k.startswith("llm") and isinstance(v, dict) and v.get("text") and v.get("source", "llm") == "llm":
-                    b[k] = {x: v[x] for x in ("text", "usd", "ms") if x in v}
+                    b[k] = {x: v[x] for x in ("text", "form", "standing", "usd", "ms") if x in v}
             an[ply] = b
         new["games"].append({"group": pg["group"], "pgn": pg["pgn"], "analysis": an})
     return new
 
 
-async def ai_async(cfg, games_path, limit_usd, redo=False):
+async def ai_async(cfg, games_path, limit_usd, redo=False, only=None):
     """Write the AI coach text of every pack position (every interface language, one call each) into the pack, with
-    the Stockfish lines the live server would search for it. Resumable (texts already there are kept unless redo);
-    saved every 50 calls; stops at limit_usd."""
+    the Stockfish lines the live server would search for it. Each game's positions are written in ply order (one chain
+    per game, the games side by side), so that a text sees the earlier texts and their standing (facts.py). Resumable
+    (texts already there are kept unless redo); saved every 50 calls; stops at limit_usd. only: pack game indices
+    (from 0) to write, or None for all."""
     from .llm import Coach, stage
     from .pipeline import Pipeline
 
@@ -370,6 +372,8 @@ async def ai_async(cfg, games_path, limit_usd, redo=False):
                 state["stop"] = True
                 return
             ai = await p.coach_searches(g, ply)
+            for k in [k for k in a if k.startswith("llm")]:
+                a.pop(k)  # a failed call leaves no stale text for the next positions to read as an earlier one
             out = await llm.write(g, ply, a, ai)
             for lang, res in (out or {}).items():
                 a[stage(lang)] = res
@@ -379,17 +383,24 @@ async def ai_async(cfg, games_path, limit_usd, redo=False):
                 save(pack, pp)
                 log.info("%d calls, $%.2f, %.0f s", state["n"], llm.today_spent(), time.time() - t0)
 
-    jobs = []
-    for pg in pack["games"]:
+    async def chain(g, todo):
+        for ply, a in todo:
+            await one(g, ply, a)
+
+    chains, n = [], 0
+    for gi, pg in enumerate(pack["games"]):
+        if only is not None and gi not in only:
+            continue
         rg = ReplayGame(pg["group"], pg["pgn"], pg["analysis"])
         g, _, _ = t.upsert(0, {"group": pg["group"]}, rg.text(rg.length))
         g.move_at = None
         g.analysis = rg.store  # the same dicts as in the pack: texts land in the pack
-        for ply, a in sorted(rg.store.items()):
-            if redo or any(not a.get(stage(lang)) for lang in langs):
-                jobs.append(one(g, ply, a))
-    log.info("%d calls to make (each writes %s)", len(jobs), ", ".join(langs))
-    await asyncio.gather(*jobs)
+        todo = [(ply, a) for ply, a in sorted(rg.store.items())
+                if redo or any(not a.get(stage(lang)) for lang in langs)]
+        n += len(todo)
+        chains.append(chain(g, todo))
+    log.info("%d calls to make in %d games (each writes %s)", n, len(chains), ", ".join(langs))
+    await asyncio.gather(*chains)
     if state["stop"]:
         log.warning("limit of $%.2f reached; stopped (run again to continue)", limit_usd)
     await p.stop([])
@@ -409,6 +420,7 @@ def main():
     ap.add_argument("--games", help="demo PGN (default: [demo] games from the settings)")
     ap.add_argument("--limit-usd", type=float, default=5.0, help="ai: stop after spending this much (default 5)")
     ap.add_argument("--redo", action="store_true", help="ai: write every text again (after a prompt change)")
+    ap.add_argument("--only", help="ai: only these games of the pack, by index from 0 (e.g. 4,7)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
@@ -434,7 +446,8 @@ def main():
             print(f"No analysis pack yet ({pack_path(games)}): run  python -m humanboard.demo build  first",
                   file=sys.stderr)
             sys.exit(2)
-        asyncio.run(ai_async(cfg, games, a.limit_usd, a.redo))
+        only = {int(x) for x in a.only.split(",") if x.strip()} if a.only else None
+        asyncio.run(ai_async(cfg, games, a.limit_usd, a.redo, only))
 
 
 if __name__ == "__main__":

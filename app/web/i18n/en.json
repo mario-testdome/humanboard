@@ -91,6 +91,7 @@
   "legExcellent": "excellent",
   "mark_very_good": "Very good move",
   "mark_excellent": "Excellent move",
+  "noBigChange": "No big change",
   "byrInfo": "This chart shows how often players of each rating choose each move, without the clock. The board also uses both players’ ratings and clocks, so its percentages can differ slightly.",
   "byrInfoAria": "About this chart",
   "pmBest": "Best option {m}: expected score {es}",

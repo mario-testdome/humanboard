@@ -12,6 +12,7 @@ COPY app/requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock
 COPY app/humanboard ./humanboard
 COPY app/prompts ./prompts
+COPY app/data ./data
 COPY app/web ./web
 COPY app/tools/get_toby.py ./tools/
 RUN mkdir -p /app/logs && chown humanboard /app/logs

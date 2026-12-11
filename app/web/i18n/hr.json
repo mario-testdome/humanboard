@@ -91,6 +91,7 @@
   "legExcellent": "odličan",
   "mark_very_good": "Vrlo dobar potez",
   "mark_excellent": "Odličan potez",
+  "noBigChange": "Bez velike promjene",
   "byrInfo": "Graf pokazuje koliko često igrači pojedinog rejtinga biraju koji potez, bez utjecaja sata. Ploča uzima u obzir rejtinge i satove oba igrača, pa se postoci mogu malo razlikovati.",
   "byrInfoAria": "O ovom grafu",
   "pmBest": "Najbolja mogućnost {m}: očekivani rezultat {es}",

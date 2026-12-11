@@ -14,6 +14,7 @@ HumanBoard was created by **Mario Živić** for the live broadcast of [New Zagre
 | cburnett piece set (inside chessground's CSS), Colin M.L. Burnett | Pieces | GPL v2 or later (as listed by Lichess) |
 | **chessops** 0.15.2 ([source](https://github.com/niklasf/chessops)) | Move rules in the browser (`app/web/vendor/chessops`, with its LICENSE) | GPL v3 or later |
 | **@badrap/result** | Dependency of chessops (`app/web/vendor/result`, with its LICENSE) | MIT |
+| **chess-openings**, Lichess ([source](https://github.com/lichess-org/chess-openings)) | Opening names for the AI coach (`app/data/openings/*.tsv`) | CC0 (public domain) |
 | **python-chess** | Rules and notation on the server (installed by pip; not included) | GPL v3 or later |
 | **aiohttp** and its dependencies | HTTP server and client (installed by pip; not included) | Apache 2.0 and compatible permissive licences |
 

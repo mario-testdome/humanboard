@@ -97,9 +97,10 @@ const ps = (san) => {
 };
 const sanBold = (html) => html.replace(SAN_RE, (_, pre, mv) => `${pre}<b class="san">${ps(mv)}</b>`);
 // AI text: the first sentence (the coach's headline) in bold, moves in bold everywhere
-// ("3...a6" is not a sentence end: a full stop ends a sentence only before a space)
-function aiHtml(text) {
-  const m = text.match(/^([\s\S]+?[.!?])\s+([\s\S]+)$/);
+// ("3...a6" is not a sentence end: a full stop ends a sentence only before a space). Texts without a headline
+// (forms "note" and "quiet") get no bold sentence.
+function aiHtml(text, lead = true) {
+  const m = lead && text.match(/^([\s\S]+?[.!?])\s+([\s\S]+)$/);
   return m ? `<strong class="ai-lead">${sanBold(esc(m[1]))}</strong> ${sanBold(esc(m[2]))}` : sanBold(esc(text));
 }
 // a player is followed by FIDE id (same person across rounds and boards), or by name without one
@@ -470,7 +471,11 @@ function renderGame() {
   let body;
   if (inLine) body = `<p class="ai-note">${esc(tx("lineNote"))}</p>`;  // viewers' lines: no analysis
   else if (G.tab === "rating") body = byRatingHtml();
-  else if (coach && coach.text) body = flag + `<p class="ai-text">${aiHtml(coach.text)}</p>`;
+  else if (coach && coach.text) {
+    // a quiet text gets a small grey "No big change" flag where the mark's flag goes
+    const fl = coach.form === "quiet" ? `<div class="ai-flag quiet">${esc(tx("noBigChange"))}</div>` : flag;
+    body = fl + `<p class="ai-text">${aiHtml(coach.text, coach.form !== "note" && coach.form !== "quiet")}</p>`;
+  }
   else if (over && !a) body = `<p class="ai-note">${esc(tx("gameOverShort"))}</p>`;
   else body = `<p class="ai-note">${esc(G.coachNote[G.curFen] || tx("writing"))}</p>`;
   $("ai").classList.remove("hidden");
