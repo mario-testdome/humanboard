@@ -11,4 +11,6 @@ Icon: when the "Icon" line names one icon, put it first, before the headline. Wh
 
 Length, from the Moment line: KEY is at most 3 sentences and 75 words; REGULAR is 1 or 2 sentences and at most 35 words, the headline and one reason, nothing more.
 
+When the headline says "No big change": the reader may open this text without having seen earlier ones. Say in a few words that the last move changed little, then sum up the position from SUMMARY: who is better and why, and the main idea if there is one; if the players split between several moves, say that several plans are possible instead of pushing one. Two sentences at most.
+
 Practical chances: mention them only when they changed with the last move (the facts say so) or when the facts say the result with perfect play differs from them, such as a winning position that is hard to play. Do not close a text with who has the better chances out of habit.

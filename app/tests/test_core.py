@@ -383,17 +383,20 @@ def test_coach_searches_only_what_the_text_needs():
     async def go(played, ply):
         t, g = coach_game(played)
         p = Pipeline(t.cfg, t, None)
+        p.curves[g.fens[ply]] = {"grid": [1000], "moves": []}  # the "moves by rating" graph is there
         sf = FakeSF()
         p.sf_free.put_nowait(sf)
         ai = await p.coach_searches(g, ply)
         assert await p.coach_searches(g, ply) is ai  # kept for every viewer
         return ai, sf.asked
-    # 1.e4 is not marked and the position has no trap: the line from here and the threat
+    # 1.e4 is not marked and the position has no trap: the line from here and the threat; Stockfish's move is not
+    # one Toby lists, so also the line after Toby's best option (1...e5)
     ai, asked = asyncio.run(go("e2e4", 1))
-    assert sorted(ai) == ["now", "threat"] and ("w", None, C.THREAT_NODES) in asked and len(asked) == 2
+    assert sorted(ai) == ["best", "curve", "now", "threat"] and ("w", None, C.THREAT_NODES) in asked
+    assert ("b", "e7e5", None) in asked and len(asked) == 3 and ai["curve"] == {"grid": [1000], "moves": []}
     # 1.f3?? : also the line after the best option (1.e4) in the position before it
     ai, asked = asyncio.run(go("f2f3", 1))
-    assert sorted(ai) == ["better", "now", "threat"] and ("w", "e2e4", None) in asked
+    assert sorted(ai) == ["best", "better", "curve", "now", "threat"] and ("w", "e2e4", None) in asked
     assert ai["threat"]["fen"].split()[1] == "w"  # Black passing: White moves again
 
 
@@ -405,10 +408,21 @@ def test_coach_facts_have_no_engine_numbers_or_names():
     text = facts(g, 1, g.analysis[1], ai)
     for word in ("Stockfish", "Toby", "W, A", "cp", "+9"):
         assert word not in text
-    assert "Blunder: 1.f3 by White." in text and "Better was e4" in text and "How f3 can be punished" in text
+    assert "Blunder: 1.f3 by White." in text and "Better was White's 1.e4" in text and "How f3 can be punished" in text
     # objective state only where it differs from the practical one
     assert objective_text(ai, {"wdl": [0.3, 0.4, 0.3]}, True).startswith("With perfect play White is winning")
     assert objective_text(dict(ai, now=dict(ai["now"], wp=0.5)), {"wdl": [0.3, 0.4, 0.3]}, True) is None
+
+
+def test_a_position_without_news_gets_a_summary_not_an_invitation_to_fill():
+    from humanboard.facts import facts
+    t, g = coach_game("e2e4")
+    text = facts(g, 2, g.analysis[2], {})
+    assert "No big change" in text and "SUMMARY (computed)" in text and "who is pressing" not in text
+    assert "Standing: the practical chances are about even." in text and "Main idea" in text
+    g.analysis[2]["toby"]["moves"][0]["p"] = 0.3  # no move most players choose: several plans
+    g.analysis[2]["toby"]["moves"].append({"uci": "d2d4", "san": "d4", "p": 0.3, "es": 0.6, "cls": "good"})
+    assert "several plans are possible" in facts(g, 2, g.analysis[2], {})
 
 
 def test_one_ai_call_answers_in_every_language():

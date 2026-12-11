@@ -5,6 +5,7 @@ file, so two models (or two prompt versions) can be compared on the same positio
 Usage (from app/):
   .venv/bin/python tools/llm_try.py --n 20 --out /tmp/sol.jsonl
   .venv/bin/python tools/llm_try.py --n 20 --model gpt-6-luna --out /tmp/luna.jsonl
+  .venv/bin/python tools/llm_try.py --positions 0:27,3:24 --out /tmp/new.jsonl   (game index:half-move)
 """
 import argparse
 import asyncio
@@ -50,6 +51,7 @@ async def main():
     ap.add_argument("--seed", type=int, default=1, help="which positions (the same seed gives the same ones)")
     ap.add_argument("--limit-usd", type=float, default=0.20, help="stop after spending this much (default 0.20)")
     ap.add_argument("--out", help="JSON lines file for the results")
+    ap.add_argument("--positions", help="exact positions instead of --n: game index:half-move, comma separated")
     ap.add_argument("--facts", action="store_true", help="also print the facts sent to the model")
     a = ap.parse_args()
     cfg = config_mod.load(a.config, need_source=False)
@@ -65,6 +67,7 @@ async def main():
     t = Tournament(cfg)
     p = Pipeline(cfg, t, publish)
     p.start_stockfish()
+    p.curves.update(pack.get("curves") or {})  # the "moves by rating" graphs, as the demo has them
     coach = Coach(cfg)
     if not coach.key:
         sys.exit("No API key for the AI coach (app/secrets.env).")
@@ -77,7 +80,9 @@ async def main():
         games.append((g, rg))
     out = open(a.out, "w", encoding="utf-8") if a.out else None
     sf_ms, ai_ms = [], []
-    for gi, ply in pick(games, a.n, a.seed):
+    todo = ([tuple(map(int, x.split(":"))) for x in a.positions.split(",")] if a.positions
+            else pick(games, a.n, a.seed))
+    for gi, ply in todo:
         if not coach.available():
             print(f"stopped: ${coach.today_spent():.3f} spent (limit {a.limit_usd})")
             break
@@ -102,7 +107,7 @@ async def main():
         if not res:
             print("(no answer)")
         if out:
-            out.write(json.dumps({"key": g.key, "ply": ply, "last": last, "model": coach.model,
+            out.write(json.dumps({"game": gi, "key": g.key, "ply": ply, "last": last, "model": coach.model,
                                   "sf_ms": sf_ms[-1], "ai_ms": ai_ms[-1], "usd": en.get("usd"),
                                   "texts": {k: x["text"] for k, x in (res or {}).items()},
                                   "facts": facts(g, ply, an, ai)}, ensure_ascii=False) + "\n")

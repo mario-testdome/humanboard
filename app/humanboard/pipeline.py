@@ -354,8 +354,11 @@ class Pipeline:
         analysis["ai"]: "now" (the best line from here: how the last move is punished, or what the position is about),
         "threat" (the side to move passing), "better" (the line after Toby's best option in the previous position,
         when the last move got ?!, ? or ??) and "trap" (the line after a move many players choose here that Toby
-        marks ? or ??). At most four searches, side by side."""
-        from .facts import threat_board, trap_move
+        marks ? or ??), at most four searches side by side. Then "best": the line after Toby's best option here,
+        when Stockfish's own first move has no arrow on the board or one marked ?!, ? or ??, so that the coach shows
+        the move the arrows recommend and Stockfish only explains it (marks come from Toby, never from Stockfish). "curve": the
+        "moves by rating" graph, if it comes within COACH_CURVE_WAIT_S (otherwise the text goes without it)."""
+        from .facts import shown_arrows, threat_board, trap_move
         fen = g.fens[ply]
         a = self._slot(g, ply, fen)
         if "ai" in a:
@@ -371,17 +374,34 @@ class Pipeline:
             b = best_option(prev)
             if b and b["uci"] != pl["uci"]:
                 todo["better"] = self._search(g.fens[ply - 1], root=b["uci"])
-        trap = trap_move(a.get("toby"))
+        t = a.get("toby")
+        trap = trap_move(t)
         if trap:
             todo["trap"] = self._search(fen, root=trap["uci"])
+        curve = asyncio.ensure_future(self._coach_curve(g.moves[:ply], fen))
         t0 = time.time()
         res = dict(zip(todo, await asyncio.gather(*todo.values())))
+        now = res.get("now")
+        tbest = best_option(t) if t and t.get("final") else None
+        if now and tbest and now["uci"] != tbest["uci"]:
+            arrow = next((m for m in shown_arrows(t) if m["uci"] == now["uci"]), None)
+            if arrow is None or arrow.get("mark") in NEGATIVE:
+                res["best"] = await self._search(fen, root=tbest["uci"])
         if res.get("threat"):
             res["threat"]["fen"] = tb.fen()
         self.lat["searches"].append((time.time(), time.time() - t0))
+        res["curve"] = await curve
         if g.fen_at(ply) == fen:
             self._slot(g, ply, fen)["ai"] = res
         return res
+
+    async def _coach_curve(self, moves, fen):
+        """The position's "moves by rating" graph for the coach, or None if it does not come in time."""
+        try:
+            return await asyncio.wait_for(asyncio.shield(asyncio.ensure_future(self.by_rating(moves, fen))),
+                                          C.COACH_CURVE_WAIT_S)
+        except Exception:
+            return None
 
     # ---- status, start, stop --------------------------------------------------------------------
     def status(self):

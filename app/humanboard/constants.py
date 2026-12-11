@@ -52,6 +52,8 @@ VIEWER_MAX = 12         # graphs being computed at once; beyond that a request i
 # immediate, so fewer nodes find it.
 SF_NODES = 1_000_000
 THREAT_NODES = 300_000
+COACH_CURVE_WAIT_S = 4  # s: the AI coach waits this long for the position's "moves by rating" graph
+SF_PV_MIN = 6           # plies: a shorter line from a search cut by the node limit is replaced by the last whole one
 SF_HASH_MB = 64
 SF_NICE = 5             # the coach's Stockfish pool runs below Toby (nice +5)
 SF_SAFETY_S = 10        # a cap per search on an overloaded machine (nodes decide normally)

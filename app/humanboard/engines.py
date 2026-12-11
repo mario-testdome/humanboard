@@ -54,17 +54,15 @@ class Stockfish:
         limit = chess.engine.Limit(nodes=nodes or C.SF_NODES, time=C.SF_SAFETY_S)
         root_moves = [chess.Move.from_uci(root)] if root else None
         try:
-            infos = await asyncio.wait_for(self.engine.analyse(board, limit, multipv=1, root_moves=root_moves,
-                                                               game=object()), timeout=30)
+            info = await asyncio.wait_for(self._search(board, limit, root_moves), timeout=30)
         except Exception:
             log.exception("stockfish %d failed; restarting", self.idx)
             await self.close()
             raise
         ms = (time.time() - t0) * 1000
-        info = infos[0] if isinstance(infos, list) else infos
-        pv = info.get("pv") or []
-        if not pv or "score" not in info:
+        if info is None:
             return None
+        pv = info["pv"]
         score = info["score"].white()
         cp = score.score() if not score.is_mate() else None
         mate = score.mate() if score.is_mate() else None
@@ -76,6 +74,22 @@ class Stockfish:
         # cp / mate / wp from White's point of view; pv: the line (SAN and UCI), starting with the move searched
         return {"uci": pv[0].uci(), "san": sans[0], "cp": cp, "mate": mate, "wp": round(wp, 4), "pv": sans,
                 "pvUci": [m.uci() for m in pv[:10]], "depth": info.get("depth"), "ms": round(ms)}
+
+    async def _search(self, board, limit, root_moves):
+        """The final info with a line and a value. When the node limit stops Stockfish in the middle of an iteration,
+        its final report often carries only the first move or two of the line (about 40 % of the demo positions,
+        11. 12. 2026); the line and value of the last report with a whole line (SF_PV_MIN plies) are then used
+        instead. A short line that ends in mate or ends the game is kept as it is."""
+        last = full = None
+        with await self.engine.analysis(board, limit, multipv=1, root_moves=root_moves, game=object()) as an:
+            async for info in an:
+                if info.get("pv") and "score" in info:
+                    last = info
+                    if len(info["pv"]) >= C.SF_PV_MIN:
+                        full = info
+        if last is None or full is None or len(last["pv"]) >= C.SF_PV_MIN or last["score"].is_mate():
+            return last
+        return full
 
     async def close(self):
         if self.engine:

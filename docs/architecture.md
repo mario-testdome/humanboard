@@ -191,13 +191,27 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   - **now**: the best line from here (`SF_NODES`, 1M);
   - **threat**: the opponent's best move if the side to move passed (`THREAT_NODES`, 300k);
   - **better**: after Toby's best option in the previous position, when the last move got ?!, ? or ?? (1M);
-  - **trap**: after a move at least 8 % of players choose here that Toby marks ? or ?? (1M).
+  - **trap**: after a move at least 8 % of players choose here that Toby marks ? or ?? (1M);
+  - **best**: then, only when Stockfish's own move has no arrow on the board or one marked ?!, ? or ??: the line after
+    Toby's best option (1M). The coach shows the move the arrows recommend; Stockfish only explains it.
+
+  A search stopped by its node limit in the middle of an iteration often reports only the first move or two of its
+  line; the line and value of the last report with a whole line (`SF_PV_MIN` half-moves) are used instead. Beside the
+  searches, the position's "moves by rating" graph, if it comes within `COACH_CURVE_WAIT_S`.
 - **Facts** (`facts.py`): the story of the last moves, the last move and its mark, the position (material and
-  pieces in words), the threat, the options for the side to move with their roles (most common, trap, only move),
-  the practical chances, and lines of 4 to 8 half-moves with their outcome in words. No engine numbers: what
-  Stockfish thinks with perfect play is said in words only when it differs from the practical chances. Player names
-  are never sent. The program chooses the moment the text leads with (a key moment up to 75 words, else up to 35)
-  and whether an icon is allowed.
+  pieces in words), the threat (shown up to the point where it wins something), the arrows the reader sees with their
+  marks, widths and roles (most common, only move, a strong move few players find, a trap) and, from half-move 16,
+  how often players rated 2600 choose them when that differs, the practical chances, and lines of 4 to 8 half-moves
+  with their outcome in words. Every move carries its side ("White 23.Rc3, Black 23...Bb7"). A trap is called a trap
+  only when its Stockfish line confirms Toby's mark, and a line that contradicts the mark it should explain is left
+  out. A line that keeps material level says nothing about it. No engine numbers: what Stockfish thinks with perfect
+  play is said in words only when it differs from the practical chances. Player names are never sent.
+- **Moment.** The program chooses what the text leads with: a key moment (a forced mate, a marked move, a big swing;
+  up to 75 words), else the first news it finds (a threat, the only move, a minefield of 30 % or more, a confirmed
+  trap, a hidden ! or !! move, a move far more common among strong players), else time trouble, else "No big change"
+  with a computed summary: who is better and why (material, rating, clock, a position harder to play than it is), and
+  the main idea (a move half the players choose) or "several plans are possible" (up to 35 words). It also decides
+  whether an icon is allowed.
 - **Style.** Like a commentator: a headline (the news), then at most two supporting points. The widget shows the last
   move's mark ("?? Blunder") above the text. After a move without a mark the text may start with one icon from a fixed
   list (`facts.ICONS`); the program removes any other emoji and gives every language the English text's icon.
@@ -207,7 +221,8 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   translation into each other interface language (moves stay in English notation), so the languages never
   contradict each other and the facts are sent once.
 - **Trying it.** `tools/llm_try.py` runs the whole path (searches, facts, call) on demo positions without a server and
-  prints texts, times and cost; `--model` compares two models on the same positions.
+  prints texts, times and cost; `--model` compares two models on the same positions, `--positions` takes exact
+  positions (game index:half-move).
 
 ## Demo mode
 
