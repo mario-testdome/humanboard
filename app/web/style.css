@@ -198,9 +198,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   #overview { max-width: 560px; margin: 0 auto; }
   #game:not(.hidden) { display: grid; grid-template-columns: minmax(340px, min(676px, calc(100vh - 164px))) 320px;
     justify-content: center; gap: 0 14px; align-items: start; }
-  .gside { position: sticky; top: 0; padding-top: 52px; }
-  .gside .moves { order: 0; max-height: 55vh; align-content: flex-start; }
-  .gside .ai { order: 1; margin: 8px 0; }
+  /* beside the board: the moves fill the column from the top, the "moves by rating" panel sits at the bottom, its
+     bottom edge level with the board's (fitSide in app.js sets the column's height), always the same size */
+  .gside { padding-top: 52px; display: flex; flex-direction: column; }
+  .gside .moves { order: 0; flex: 1 1 auto; min-height: 60px; max-height: none; align-content: flex-start; }
+  .gside .ai { order: 1; flex: none; margin: 8px 0 0; height: var(--side-panel, 360px); overflow: hidden; }
 }
 @media (min-width: 1100px) and (min-height: 541px) {
   #app { max-width: 1420px; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 0 14px; }

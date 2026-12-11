@@ -563,6 +563,17 @@ function renderGame() {
   if (!inLine && G.tab === "rating") requestByRating();
 
   renderMoves(f, ply);
+  fitSide();
+}
+// Beside the board (two or three columns): the side column ends level with the board's bottom edge, so the moves
+// above take what the fixed-size panel leaves and the panel's bottom lines up with the board.
+const SIDE = matchMedia("(min-width: 700px) and (min-height: 541px)");
+function fitSide() {
+  const side = document.querySelector(".gside");
+  if (!side) return;
+  if (!SIDE.matches || !G.cur) { side.style.height = ""; return; }
+  const b = $("board-box").getBoundingClientRect(), s = side.getBoundingClientRect();
+  side.style.height = `${Math.max(0, Math.round(b.bottom - s.top))}px`;
 }
 
 function renderMoves(f, ply) {
