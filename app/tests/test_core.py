@@ -425,11 +425,66 @@ def test_a_position_without_news_gets_a_summary_not_an_invitation_to_fill():
     assert "several plans are possible" in facts(g, 2, g.analysis[2], {})
 
 
+def test_quiet_text_says_what_the_move_does_not_how_popular_it_is():
+    from humanboard.facts import brief, facts
+    t, g = coach_game("e2e4")
+    ai = {"now": {"uci": "g1f3", "san": "Nf3", "pv": ["Nf3", "Nc6"], "pvUci": ["g1f3", "b8c6"], "cp": 30, "mate": None,
+                  "wp": 0.55}}
+    text = facts(g, 2, g.analysis[2], ai)
+    summary = text.split("SUMMARY (computed)")[1].split("\n\n")[0]
+    assert "Main idea: White's 2.Nf3; say in a few words what it does" in summary and "%" not in summary
+    assert "No percentages, and never call a move popular" in text
+    # the facts never talk about arrows; a move outside the likely moves is one few players see
+    assert "arrow" not in text.lower()
+    assert "Line after White's 2.Nf3 (a move few players at this level see) with perfect play" in text
+    # a decided game: how it ends, in one sentence, even in the opening
+    for p in (1, 2):
+        g.analysis[p]["toby"]["wdl"] = [0.92, 0.06, 0.02]
+    b = brief(g, 2, g.analysis[2], ai)
+    assert "Decided: White is winning in practice (a position that is much easier to play)." in b["text"]
+    assert "what White needs to do to finish the game" in b["text"]
+    assert "Form: QUIET. One sentence, at most 25 words: how the game will be finished" in b["text"]
+
+
+def test_punishing_line_without_an_outcome_is_not_given_and_a_recapture_is_named():
+    from humanboard.facts import facts
+    t, g = coach_game("f2f3")
+    flat = {"uci": "e7e5", "san": "e5", "pv": ["e5", "e4"], "pvUci": ["e7e5", "e2e4"], "cp": -30, "mate": None,
+            "wp": 0.45}
+    text = facts(g, 1, g.analysis[1], {"now": flat})
+    assert "How f3 can be punished: Black's 1...e5 (the line shows nothing concrete" in text
+    rare = dict(flat, uci="a7a6", san="a6", pv=["a6", "e4"], pvUci=["a7a6", "e2e4"])
+    assert "How f3 can be punished: Black's 1...a6 (a move few players at this level see; the line shows nothing" in \
+        facts(g, 1, g.analysis[1], {"now": rare})
+    # taking back what the last move captured punishes nothing: 1...exd4 Qxd4 is no "punishing" line
+    tr = tournament()
+    g, _, _ = tr.upsert(0, {"group": "A"}, pgn(["e2e4", "e7e5", "d2d4", "e5d4"]))
+    for ply in range(5):
+        g.analysis[ply] = {"fen": g.fens[ply], "toby": {"final": True, "wdl": [0.3, 0.4, 0.3], "nMoves": 20, "moves": [
+            {"uci": "d1d4", "san": "Qxd4", "p": 0.8, "es": 0.5, "cls": "good"}]}}
+    g.analysis[3]["toby"]["played"] = {"uci": "e5d4", "san": "exd4", "mark": "mistake"}
+    back = {"uci": "d1d4", "san": "Qxd4", "pv": ["Qxd4", "Nc6"], "pvUci": ["d1d4", "b8c6"], "cp": 60, "mate": None,
+            "wp": 0.6}
+    text = facts(g, 4, g.analysis[4], {"now": back})
+    assert "How exd4 can be punished: White's 3.Qxd4 (the line shows nothing concrete" in text
+    tr = tournament()
+    g, _, _ = tr.upsert(0, {"group": "A"}, pgn(["e2e4", "d7d5", "e4d5"]))
+    for ply in range(4):
+        g.analysis[ply] = {"fen": g.fens[ply], "toby": {"final": True, "wdl": [0.3, 0.4, 0.3], "nMoves": 20, "moves": [
+            {"uci": "d8d5", "san": "Qxd5", "p": 0.8, "es": 0.5, "cls": "good"}]}}
+    assert "White captured on d5; the usual answer is to take back with Black's 2...Qxd5." in \
+        facts(g, 3, g.analysis[3], {})
+
+
 def test_one_ai_call_answers_in_every_language():
     from humanboard.llm import Coach
     d = Coach.__new__(Coach)
     d.langs, d.page_langs = {"en": "English", "hr": "Croatian"}, ["en", "hr"]
     assert d.out_langs() == ["en", "hr"] and '"hr" (Croatian' in d.with_langs("Task.")
+    assert 'never "Bijelijev"' in d.with_langs("Task.")  # the Croatian note, only when Croatian is written
+    d.page_langs = ["en"]
+    assert "Bijelijev" not in d.with_langs("Task.")
+    d.page_langs = ["en", "hr"]
     assert d.split('```json\n{"en": "Blunder! Qxb7 drops the rook.", "hr": "Gruba pogreška!", "de": "x"}\n```') == \
         {"en": "Blunder! Qxb7 drops the rook.", "hr": "Gruba pogreška!"}
     assert d.split("Plain text.") == {"en": "Plain text."}
@@ -492,6 +547,13 @@ def test_coach_form_follows_the_importance_of_the_moment(monkeypatch):
     assert form == "event" and head.startswith("Miss") and "No exclamation mark" in head
     g.analysis[6]["toby"]["played"]["mark"] = "blunder"
     assert moment(g, 7, g.analysis[7], {})[0] == "key"
+    # the second Miss in a row (three costly moves in a row) is told as a run, in at most two sentences
+    g.analysis[6]["toby"]["played"]["mark"] = "mistake"
+    g.analysis[4]["toby"]["played"]["mark"] = "mistake"
+    form, head = moment(g, 7, g.analysis[7], {})
+    assert form == "event" and head.startswith("Another miss: 4.Nc3 by White") and "third costly move" in head
+    assert "off the hook" in head and "No exclamation mark" in head  # only as "do not say"
+    assert "Form: EVENT. The headline and at most one more short sentence" in brief(g, 7, g.analysis[7], {})["text"]
 
 
 def test_time_trouble_only_when_a_threshold_is_crossed():
@@ -507,6 +569,13 @@ def test_time_trouble_only_when_a_threshold_is_crossed():
     assert moment(g, 2, g.analysis[2], {})[0] == "quiet"
     g.clocks[0] = 250  # White crossed five minutes with 1.e4
     assert moment(g, 2, g.analysis[2], {}) == ("event", "Time trouble: White has under five minutes left.")
+    # once per threshold: the increment lifts Black above five minutes, the next move takes it below again: no news
+    g = skip_game()
+    g.clocks = [5000, 250, 5000, 320, 5000, 290, 5000]
+    assert time_crossed(g, 3) == 300  # Black to move, its clock after 1...e5 was 250
+    assert time_crossed(g, 7) is None and time_crossed(g, 5) is None
+    g.clocks[5] = 100
+    assert time_crossed(g, 7) == 120  # a new, lower threshold still counts
 
 
 def test_standing_is_told_again_only_when_it_changed():

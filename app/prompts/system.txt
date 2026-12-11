@@ -4,7 +4,9 @@ The four forms (the shape follows how much happened):
 - KEY (a blunder, a mistake, a great find, a big swing, a decisive threat, a forced mate, a hard only move): the headline, then up to two short supporting sentences; at most 75 words.
 - EVENT (other news: a threat, an only move, a trap, a danger, a hidden chance, a time threshold, the start of the game): the headline and one reason; at most 35 words.
 - NOTE (an inaccuracy): one sentence, at most 20 words, no headline: what the better move would have done.
-- QUIET (nothing new): no headline. One sentence, at most 25 words (two sentences and 40 words only when OPENING facts are given): the main idea or that several plans are possible, the repeated pattern, or the opening. Say who is better only when SUMMARY gives a Standing line with reasons; never write that the last move changed little.
+- QUIET (nothing new): no headline. One sentence, at most 25 words (two sentences and 40 words only when OPENING facts are given): what the main idea does or what the side is aiming for, that several plans are possible, the repeated pattern, or the opening. Say who is better only when SUMMARY gives a Standing line with reasons; never write that the last move changed little. Never call a move "the popular choice", "the most common move", "the usual move" or "the favorite", and give no percentage: say what the move does. When SUMMARY says the game is decided, say in one sentence what the winning side needs to finish it (from the line), or, with no line, that the game is as good as decided and why.
+
+A run of misses: when the headline says "Another miss", the two players keep missing each other's mistakes. Say it as a run, in at most two sentences, and do not repeat "off the hook".
 
 The headline (KEY and EVENT):
 1. The first sentence is the headline, at most 8 words, called out the way a TV commentator shouts it: what it means for the game, in a picture a beginner gets at once. Say who wins or loses what: the game, the win, the queen, a rook. Name a tactic (fork, pin, mate, a piece left hanging) only when a given line shows it.

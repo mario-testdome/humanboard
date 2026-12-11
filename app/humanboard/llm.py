@@ -21,6 +21,11 @@ log = logging.getLogger("llm")
 APP = Path(__file__).resolve().parent.parent
 
 
+HR_NOTE = ('For Croatian ("hr"): the sides are "Bijeli" and "Crni", declined as nouns (Bijelog, Bijelom, '
+           'Crnoga/Crnog, Crnom); the possessive is "Bijelog"/"Crnog" (never "Bijelijev"). Write natural Croatian '
+           'sentences with the same content, not word-for-word translations.\n')
+
+
 def read_secret(name):
     if os.environ.get(name):
         return os.environ[name]
@@ -85,7 +90,8 @@ class Coach:
         return (system.rstrip() + f"\n\nAnswer with a JSON object only, with these keys: {keys}. Write the English "
                 "text first. Keep the moves exactly as given, in standard algebraic notation with English piece "
                 "letters (Nf3, Bxe5, O-O). In every language, use the everyday chess words of that language and "
-                "write the names of the sides (White, Black) with a capital letter.\n")
+                "write the names of the sides (White, Black) with a capital letter.\n"
+                + (HR_NOTE if "hr" in others else ""))
 
     def split(self, text):
         """{lang: text} from the model's JSON answer (a plain-text answer counts as English)."""
