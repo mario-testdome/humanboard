@@ -296,8 +296,9 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 
 - **Games.** A PGN with clocks, a `Group` tag and a `DemoRound` tag per game (default `demo/nzc2026.pgn`, eight games
   of New Zagreb Classic 2026 from its public Lichess broadcasts, shown as two groups of two rounds with two games
-  each). A pack game belongs to the demo game with the same moves, so tags can change without a new pack. `DemoPlayer` replaces the broadcast followers: it feeds each game
-  into the tournament move by move, so ingest, events and the widget work as in a tournament. A move comes after the
+  each). A pack game belongs to the demo game with the same moves, so tags can change without a new pack. `DemoPlayer` replaces the broadcast followers: the games of
+  earlier rounds stand finished, and it feeds each game of the last round into the tournament move by move from the
+  first move, so ingest, events and the widget work as in a tournament. A move comes after the
   time the player really took × `speed` (between `DEMO_MIN_S` and `DEMO_MAX_S`); a finished game stays
   `DEMO_FINAL_S` seconds and starts again. Meanwhile the clock of the player to move runs `1 / speed` seconds per
   second. Clock recalculation is off.

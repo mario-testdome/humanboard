@@ -7,8 +7,8 @@ A demo needs no Lichess broadcast and almost no CPU. Two files (settings [demo] 
                            python -m humanboard.demo build (Toby), then ai (texts; costs money).
 Without the pack the demo still runs and the server analyses the positions itself.
 
-The replay: every game is played again, a move every (time the player really took x speed) seconds, between DEMO_MIN_S
-and DEMO_MAX_S; the games start at different points. A finished game stays on its final position for DEMO_FINAL_S
+The replay: the games of earlier rounds stand finished; every game of the last round is played again from its first
+move, a move every (time the player really took x speed) seconds, between DEMO_MIN_S and DEMO_MAX_S. A finished game stays on its final position for DEMO_FINAL_S
 seconds and starts again. A new position's arrows appear after a short random delay, their colours and marks a little
 later, as on a live server. AI coach texts come from the pack only (nothing is paid for while it loops).
 """
@@ -228,9 +228,13 @@ class DemoPlayer:
                 self.analyser.held.pop(g.key, None)
 
     async def play(self, k):
+        """Games of earlier rounds stand finished; the last round's games are replayed from their first move."""
         rg = self.games[k]
-        n = len(self.games)
-        ply = int(rg.length * k / max(1, n))  # the games start at different points
+        if rg.round < max(g.round for g in self.games):
+            if await self.show(rg, rg.length) is None:
+                log.error("demo game %d cannot be shown", k)
+            return
+        ply = 0
         while True:
             g = await self.show(rg, ply)
             if g is None:
