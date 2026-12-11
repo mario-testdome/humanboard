@@ -1,0 +1,22 @@
+# Added to compose.yaml or compose.demo.yaml on a server with an NVIDIA GPU (deploy/docker-server.sh does it by
+# itself): Toby Full instead of Light, with the GPU passed into the container. Needs the NVIDIA driver and the NVIDIA
+# Container Toolkit on the host. By hand:  docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+services:
+  toby:
+    command: ["python", "tools/get_toby.py", "--package", "full"]  # into /opt/toby-full, about 3.7 GB
+    volumes:
+      - toby_full:/opt/toby-full
+  app:
+    volumes:
+      - toby_full:/opt/toby-full:ro
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility  # CUDA for Toby, nvidia-smi for sizing the processes
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+volumes:
+  toby_full:

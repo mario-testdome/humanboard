@@ -1,22 +1,16 @@
-"""HumanBoard setup wizard: asks a few questions, writes settings.toml and secrets.env, and (as root on a server)
-installs Toby and the Python environment, sets up HTTPS with Caddy and the system service, checks everything and
-prints the code to embed the page. Started by setup.sh in the repository; run it again to change the settings.
+"""HumanBoard setup wizard: asks a few questions and writes app/settings.toml and app/secrets.env (the API key).
+Installing and starting is Docker's job (deploy/docker-server.sh, which runs this wizard the first time). Started by
+setup.sh in the repository; run it again to change the settings.
 
-    sudo bash setup.sh                  full setup of this server
-    bash setup.sh --settings-only       only the questions and the two files (any computer, no root needed)
+    bash setup.sh                       the questions and the two files (any computer, no root needed)
     python3 app/tools/wizard.py --example > app/settings.example.toml     (regenerates the example file)
 
 Standard library only: it runs before the app's Python environment exists."""
 import argparse
-import datetime
 import getpass
-import glob
 import json
 import os
-import pwd
 import re
-import shutil
-import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -29,7 +23,6 @@ from humanboard import config as C  # noqa: E402  (standard library only)
 
 SETTINGS = APP / C.DEFAULT_SETTINGS
 SECRETS = APP / "secrets.env"
-SERVICE_USER = "humanboard"
 MARK = "# Written by the HumanBoard setup wizard (bash setup.sh); run it again to change this file."
 
 
@@ -299,180 +292,42 @@ def read_secrets():
     return out
 
 
-def write(path, text, mode=0o644, owner=None):
+def write(path, text, mode=0o644):
     tmp = path.with_suffix(path.suffix + ".new")
     tmp.write_text(text, encoding="utf-8", newline="\n")
     os.chmod(tmp, mode)
-    if owner:
-        shutil.chown(tmp, owner, owner)
     tmp.replace(path)
 
 
-def write_files(v, owner=None):
+def write_files(v):
     text = render(v)
     C.from_settings(__import__("tomllib").loads(text))  # never write a file the program would refuse
-    write(SETTINGS, text, 0o644, owner)
+    write(SETTINGS, text, 0o644)
     say(f"Saved {SETTINGS}")
     if v.get("key"):
         sec = read_secrets()
         sec[v["key"][0]] = v["key"][1]
         body = "# API key(s) for the AI coach. Keep this file private; never share or commit it.\n" + \
                "".join(f"{k}={val}\n" for k, val in sec.items())
-        write(SECRETS, body, 0o600, owner)
+        write(SECRETS, body, 0o600)
         say(f"Saved the API key in {SECRETS} (readable only by the program)")
 
 
-# ---- server ------------------------------------------------------------------------------------------------------
-
-def run(cmd, user=None, check=True):
-    if user:
-        cmd = ["runuser", "-u", user, "--"] + cmd
-    say("$ " + " ".join(cmd))
-    return subprocess.run(cmd, check=check, cwd=APP)  # in app/: python -m humanboard finds the package there
-
-
-def has_systemd():
-    return Path("/run/systemd/system").exists()
-
-
-def ensure_user():
-    try:
-        pwd.getpwnam(SERVICE_USER)
-    except KeyError:
-        run(["useradd", "--system", "--home-dir", str(REPO), "--shell", "/usr/sbin/nologin", SERVICE_USER])
-    run(["chown", "-R", f"{SERVICE_USER}:{SERVICE_USER}", str(REPO)])
-    if subprocess.run(["runuser", "-u", SERVICE_USER, "--", "test", "-r", str(APP / "run.sh")]).returncode:
-        sys.exit(f"The program's folder {REPO} is inside a private folder. Move it, e.g. sudo mv {REPO} /srv/humanboard,"
-                 " and run setup.sh from there.")
-
-
-def find_toby_zip():
-    pats = ["~/Toby-linux*.zip", "~/Downloads/Toby-linux*.zip", "/root/Toby-linux*.zip", "/tmp/Toby-linux*.zip",
-            str(REPO / "Toby-linux*.zip"), str(REPO.parent / "Toby-linux*.zip"), "./Toby-linux*.zip"]
-    if os.environ.get("SUDO_USER"):
-        pats.append(f"/home/{os.environ['SUDO_USER']}/Toby-linux*.zip")
-    found = sorted({f for p in pats for f in glob.glob(os.path.expanduser(p))})
-    return found[-1] if found else ""
-
-
-def ensure_toby(cfg):
-    if os.path.isfile(cfg["toby"]["path"]):
-        say(f"Toby is installed ({cfg['toby']['path']}).")
-        return
-    say("\nToby 2 is not installed yet.")
-    z = find_toby_zip()
-    if z:
-        say(f"Found {z}.")
-    if not z or not yes("Install it from this zip?"):
-        if yes("Download Toby 2 from https://toby.tribychess.org now (about 700 MB)?"):
-            z = ""
-        else:
-            z = ask("Path of a Toby-linux-light zip on this server", z,
-                    lambda a: None if os.path.isfile(a) else "No such file.")
-    # checked against the SHA-256 in Toby's manifest
-    run(["python3", str(APP / "tools" / "get_toby.py")] + (["--zip", z] if z else [])
-        + ["--dest", os.path.dirname(os.path.dirname(cfg["toby"]["path"]))])
-
-
-def service_text():
-    return f"""{MARK}
-[Unit]
-Description=HumanBoard live chess broadcast
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User={SERVICE_USER}
-WorkingDirectory={APP}
-ExecStart={APP}/.venv/bin/python -m humanboard --config {SETTINGS}
-Restart=always
-RestartSec=5
-# exit code 2 = a settings problem: do not restart until it is fixed
-RestartPreventExitStatus=2
-NoNewPrivileges=true
-ProtectSystem=full
-PrivateTmp=true
-
-[Install]
-WantedBy=multi-user.target
-"""
-
-
-def caddy_text(cfg):
-    srv = cfg["server"]
-    anc = " ".join(["'self'"] + [a if a.startswith("http") else "https://" + a for a in srv["embedded_in"]])
-    return f"""{MARK}
-{srv['domain']} {{
-\tencode zstd gzip
-\theader {{
-\t\t# which sites may show the page in an iframe
-\t\tContent-Security-Policy "frame-ancestors {anc}"
-\t\t-Server
-\t}}
-\treverse_proxy 127.0.0.1:{srv['port']} {{
-\t\t# live updates (Server-Sent Events): pass every event on at once
-\t\tflush_interval -1
-\t}}
-}}
-"""
-
-
-def install_caddy(cfg):
-    path = Path("/etc/caddy/Caddyfile")
-    if not shutil.which("caddy"):
-        run(["apt-get", "install", "-y", "caddy"])
-    if path.exists() and MARK not in path.read_text(encoding="utf-8", errors="replace"):
-        bak = path.with_name("Caddyfile.before-humanboard-" + datetime.date.today().isoformat())
-        shutil.copy2(path, bak)
-        say(f"The old Caddy settings are kept in {bak}")
-    write(path, caddy_text(cfg))
-    if shutil.which("ufw") and "Status: active" in subprocess.run(["ufw", "status"], capture_output=True, text=True).stdout:
-        run(["ufw", "allow", "80,443/tcp"])  # the firewall must let web traffic in
-    run(["systemctl", "enable", "caddy"])
-    run(["systemctl", "reload-or-restart", "caddy"])
-
-
-def system_setup(cfg):
-    say("\n== Installing ==")
-    pk = ["python3-venv", "unzip", "unattended-upgrades"]
-    run(["apt-get", "update", "-q"], check=False)
-    run(["apt-get", "install", "-y"] + pk)
-    auto = Path("/etc/apt/apt.conf.d/20auto-upgrades")
-    if not auto.exists():  # security updates install themselves (a server may run for months, e.g. the demo)
-        write(auto, 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n')
-    ensure_toby(cfg)
-    ensure_user()
-    run(["bash", str(APP / "tools" / "setup.sh")], user=SERVICE_USER)
-    say("\n== Checking ==")
-    ok = run([str(APP / ".venv" / "bin" / "python"), "-m", "humanboard", "--check", "--config", str(SETTINGS)],
-             user=SERVICE_USER, check=False).returncode == 0
-    if not ok and not yes("Some checks failed (see above). Start the program anyway?", False):
-        sys.exit("Fix the problems and run bash setup.sh again.")
-    if not has_systemd():
-        say("This system has no systemd: start the program with  bash app/run.sh")
-        return
-    say("\n== Starting ==")
-    write(Path("/etc/systemd/system/humanboard.service"), service_text())
-    run(["systemctl", "daemon-reload"])
-    run(["systemctl", "enable", "humanboard"])
-    run(["systemctl", "restart", "humanboard"])
-    if cfg["server"]["domain"]:
-        install_caddy(cfg)
-
+# ---- the end ------------------------------------------------------------------------------------------------------
 
 def finish(cfg):
+    """What to do next: start it with Docker (deploy/docker-server.sh reads the address from the settings)."""
     d = cfg["server"]["domain"]
-    url = f"https://{d}" if d else f"http://localhost:{cfg['server']['port']}"
-    say("\n== Done ==")
-    say(f"Broadcast page: {url}")
+    say("\n== Next ==")
+    say("Start (or restart) the broadcast on this server:  sudo bash deploy/docker-server.sh")
+    say("For a local test without Docker:  bash app/run.sh  (app/README.md)")
     if d:
+        url = f"https://{d}"
         say("Code for the tournament website (Tilda: block T123 'HTML code'):")
         say(f'  <iframe src="{url}" style="width:100%;height:100vh;border:0"></iframe>')
         say(f"A link to one board: {url}/#A-2  (group A, board 2)" if cfg["demo"]["enabled"] else
             f"A link to one board: {url}/#A-7  (group A, board 7)")
         say("The address must point to this server (DNS A record) before HTTPS works.")
-    say("Log: journalctl -u humanboard -f   Status: " + url + "/api/status")
-    say("To change anything, run bash setup.sh again (or edit app/settings.toml and run: sudo systemctl restart humanboard).")
 
 
 # ---- main --------------------------------------------------------------------------------------------------------
@@ -487,34 +342,18 @@ EXAMPLE = {"name": "Example Open 2027", "title": "Example Open Live", "short": "
 
 
 def main():
-    ap = argparse.ArgumentParser(description="HumanBoard setup wizard")
-    ap.add_argument("--settings-only", action="store_true", help="only ask the questions and write the settings")
+    ap = argparse.ArgumentParser(description="HumanBoard setup wizard: writes app/settings.toml and app/secrets.env")
+    ap.add_argument("--settings-only", action="store_true", help=argparse.SUPPRESS)  # older commands; the default now
     ap.add_argument("--example", action="store_true", help="print an example settings.toml and exit")
     a = ap.parse_args()
     if a.example:
         sys.stdout.write(render(EXAMPLE))
         return
     say("HumanBoard setup. Press Enter to keep the value in [brackets].")
-    full = not a.settings_only
-    if full and os.geteuid() != 0:
-        sys.exit("The full setup installs programs: run it as  sudo bash setup.sh  (or use --settings-only).")
     v = questions(current(), C.DEFAULTS["lichess"]["user_agent"])
     say("\n== Saving ==")
-    write_files(v, SERVICE_USER if full and _user_exists() else None)
-    cfg = C.load(str(SETTINGS))
-    if full:
-        system_setup(cfg)
-        finish(cfg)
-    else:
-        say("Settings saved. Start the program with  bash app/run.sh  (it reads app/settings.toml).")
-
-
-def _user_exists():
-    try:
-        pwd.getpwnam(SERVICE_USER)
-        return True
-    except KeyError:
-        return False
+    write_files(v)
+    finish(C.load(str(SETTINGS)))
 
 
 if __name__ == "__main__":

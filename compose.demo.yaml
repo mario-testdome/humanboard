@@ -1,10 +1,10 @@
 # The demo in Docker: New Zagreb Classic 2026 games replayed in a loop with their analysis, + Caddy for HTTPS
 # (docs/install.md, "Docker"). Needs no settings: the image has them (app/settings-demo.example.toml).
-# Easiest:  sudo bash deploy/docker-server.sh demo [address] [website]
+# Easiest:  sudo bash deploy/docker-server.sh demo [address] [website]   (adds compose.gpu.yaml with a GPU)
 # By hand:  a .env file here with DOMAIN=demo.example.org (or :80 for plain HTTP at the IP address) and, if the
 #           page is embedded, EMBEDDED_IN=https://example.org;  then  docker compose -f compose.demo.yaml up -d --build
 # Toby 2 is downloaded on the first start into the volume "toby" (checked against its manifest).
-# Own settings (title, language, AI coach): bash setup.sh --settings-only, then add -f deploy/compose.demo-settings.yaml.
+# Own settings (title, language, AI coach): bash setup.sh, then add -f deploy/compose.demo-settings.yaml.
 services:
   toby:
     build: {context: ., target: demo}

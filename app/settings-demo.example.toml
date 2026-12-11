@@ -1,6 +1,6 @@
 # Example settings of a demo server (what the setup wizard writes when you choose the demo): the New Zagreb
 # Classic 2026 games in app/demo replayed in a loop, with their analysis and AI coach texts ready in the pack.
-# Copy it to settings.toml (or run bash setup.sh) and start with bash run.sh.
+# Copy it to settings.toml (or run bash setup.sh) and start with sudo bash deploy/docker-server.sh, or bash run.sh locally.
 # Lines starting with # are explanations. Text goes in quotes.
 
 [tournament]

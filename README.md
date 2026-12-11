@@ -33,7 +33,7 @@ humans reach). The interface is in English and Croatian, and each other language
 |---|---|
 | Games | A **Lichess broadcast** of the tournament: one for all groups, or one per group. Any delay set on the broadcast (for example 15 minutes) is respected automatically, because HumanBoard reads the public broadcast. |
 | Server | One rented Linux server for the tournament days. With 16 cores it can follow about 40 classical games; see [How big a server](#how-big-a-server). |
-| Toby 2 | Free download from <https://toby.tribychess.org>, not part of this repository. The setup wizard installs the Light package (CPU only, about 700 MB); on a server with an NVIDIA GPU also install the Full package (about 3.7 GB) with `sudo bash app/tools/setup_toby.sh full`, and the program uses it. Both contain Stockfish. |
+| Toby 2 | Free download from <https://toby.tribychess.org>, not part of this repository; the setup downloads it by itself. On a server with an NVIDIA GPU it takes the Full package (about 3.7 GB) and runs Toby on the GPU, else the Light package (about 700 MB) on the CPU. Both contain Stockfish. |
 | Domain | A subdomain such as `live.example.org` pointing at the server, for HTTPS. |
 | Website | Any site that can embed an iframe (Tilda, WordPress, plain HTML). |
 | Optional | An OpenAI or Azure OpenAI API key for the AI coach, with a daily spending cap. |
@@ -79,31 +79,26 @@ Details and how to check the load during a test: [Choosing a server](docs/instal
 On a fresh Ubuntu 24.04 server:
 
 ```
+sudo apt update && sudo apt install -y git
 sudo git clone https://github.com/mario-testdome/humanboard.git /srv/humanboard
-cd /srv/humanboard && sudo bash setup.sh
+cd /srv/humanboard && sudo bash deploy/docker-server.sh
 ```
 
-The wizard downloads Toby 2 (Light, about 700 MB) from its site and checks it against the site's checksum. With an
-NVIDIA GPU, add the Full package afterwards: `sudo bash app/tools/setup_toby.sh full`, then
-`sudo systemctl restart humanboard`.
+HumanBoard runs in Docker. The script installs Docker (and, with an NVIDIA GPU, NVIDIA's container toolkit), asks
+about the tournament, the Lichess broadcast links, the page and the AI coach, downloads Toby 2 and checks it against
+its site's checksum, sets up HTTPS and prints the code to embed the page. All answers end up in one plain settings
+file, `app/settings.toml`; `bash setup.sh` asks them again, and running the script again applies them. Details:
+[docs/install.md](docs/install.md).
 
-The setup wizard asks about the tournament, the Lichess broadcast links, the page and the AI coach, installs
-everything, sets up HTTPS and prints the code to embed the page. All answers end up in one plain settings file,
-`app/settings.toml`; run the wizard again to change them. Details: [docs/install.md](docs/install.md).
-
-**Demo.** Without a tournament, the wizard can set up a demo instead: eight games of New Zagreb Classic 2026
-replayed in a loop, with their analysis and AI coach texts computed in advance, for getting a feel for the page. It
-works right after installation and runs on the smallest server ([sizing](docs/install.md#choosing-a-server), [settings](docs/configuration.md#demo)).
-
-**Docker.** Two images from one Dockerfile: `compose.yaml` for a tournament, `compose.demo.yaml` for the demo.
-`sudo bash deploy/docker-server.sh demo <address>` sets up a server with Docker in one command
-([Docker](docs/install.md#docker)).
+**Demo.** Without a tournament, the setup can start a demo instead (`sudo bash deploy/docker-server.sh demo`):
+eight games of New Zagreb Classic 2026 replayed in a loop, with their analysis and AI coach texts computed in
+advance, for getting a feel for the page. It runs on the smallest server ([sizing](docs/install.md#choosing-a-server), [settings](docs/configuration.md#demo)).
 
 ## Documentation
 
 | Document | For |
 |---|---|
-| [docs/install.md](docs/install.md) | Setting up a server with the wizard, running the event, shutting down, choosing a server |
+| [docs/install.md](docs/install.md) | Setting up a server with Docker (GPU or CPU), running the event, shutting down, choosing a server |
 | [docs/configuration.md](docs/configuration.md) | The settings file `app/settings.toml`, the API key, languages and AI prompts |
 | [docs/architecture.md](docs/architecture.md) | How it works: ingest, analysis queue, move marks, streaming to viewers, HTTP API |
 | [app/README.md](app/README.md) | Developers: running locally, tests, code layout, tools |

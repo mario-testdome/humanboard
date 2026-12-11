@@ -290,8 +290,8 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 
 - **Toby package and device.** With an NVIDIA GPU (`nvidia-smi`, unless `CUDA_VISIBLE_DEVICES` hides it) and Toby
   Full installed (`/opt/toby-full` or `~/toby-full`), Full runs its network on the GPU; otherwise Toby Light
-  (`/opt/toby`) runs on the CPU. The setup wizard and the Docker images install Light;
-  `sudo bash app/tools/setup_toby.sh full` installs Full. The Stockfish used is the one shipped with Toby.
+  (`/opt/toby`) runs on the CPU. The Docker setup downloads Full on a machine with an NVIDIA GPU
+  (`compose.gpu.yaml`), else Light; `tools/get_toby.py --package full|light` installs either by hand. The Stockfish used is the one shipped with Toby.
 - **Stockfish pool** (AI coach only): 8 processes (4 below 8 vCPUs), one thread each, at `nice +5` so that Toby
   wins the cores at a peak. A process starts when first used.
 - **Toby processes:** on a GPU 4 (`TOBY_GPU_MAX`), but no more than one per 2 vCPUs (one vCPU kept for the rest)
@@ -308,4 +308,4 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 - At start, Toby processes left behind by a run that crashed (their parent gone) are killed before the machine is
   sized, since they hold memory and video memory. If the GPU's free memory still allows fewer than 4 Toby processes,
   the log and `--check` say so.
-- A fatal error ends the program with exit code 1, and systemd restarts it.
+- A fatal error ends the program with exit code 1 (2 for a settings problem), and Docker restarts it.

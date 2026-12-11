@@ -192,7 +192,7 @@ def from_settings(doc):
     srv = {}
     if w.get("domain") not in (None, ""):
         d = re.sub(r"^https?://", "", str(w["domain"]).strip()).strip("/")
-        srv.update(domain=d, trust_proxy=True)  # with a domain the wizard puts Caddy in front
+        srv.update(domain=d, trust_proxy=True)  # with a domain Caddy is in front (deploy/docker-server.sh)
     if w.get("embedded_in") not in (None, ""):
         e = w["embedded_in"]
         srv["embedded_in"] = [s.strip() for s in (e.split(",") if isinstance(e, str) else e) if s.strip()]

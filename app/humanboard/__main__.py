@@ -108,7 +108,7 @@ def main():
         try:
             await main_async(cfg)
         except Exception:
-            log.exception("fatal error; exiting (systemd restarts the program)")
+            log.exception("fatal error; exiting (Docker restarts the program)")
             logging.shutdown()
             os._exit(1)
     try:

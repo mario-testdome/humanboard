@@ -6,14 +6,15 @@ The easiest way to create or change it is the setup wizard. It asks the question
 links as you paste them, and writes the file:
 
 ```
-sudo bash setup.sh                 # on the server: settings plus installation (see install.md)
-bash setup.sh --settings-only      # only the settings, on any computer
+bash setup.sh                      # the questions; writes app/settings.toml (and app/secrets.env for the AI key)
 ```
 
-You can also edit the file in any text editor. Restart the program afterwards: run the wizard again, or
-`sudo systemctl restart humanboard` on a server. If something in the file is wrong, the program does not start and
-says in one sentence what to fix. `python -m humanboard --check` (in `app/`, with `.venv/bin/python`) checks the
-settings, Toby and the broadcast links without starting anything.
+On a server, `sudo bash deploy/docker-server.sh` runs the wizard the first time by itself ([install](install.md)).
+
+You can also edit the file in any text editor. Apply the changes with `sudo bash deploy/docker-server.sh` (or
+`docker compose restart app`). If something in the file is wrong, the program does not start and says in one
+sentence what to fix (`docker compose logs app`). In a development setup, `.venv/bin/python -m humanboard --check`
+(in `app/`) checks the settings, Toby and the broadcast links without starting anything.
 
 ## The file
 

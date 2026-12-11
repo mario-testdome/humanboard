@@ -1,8 +1,8 @@
 #!/bin/bash
-# HumanBoard setup wizard. On a fresh Ubuntu 24.04 server, from this folder:
-#   sudo bash setup.sh                  asks a few questions, installs everything, starts the broadcast
-#   bash setup.sh --settings-only       only asks the questions and writes app/settings.toml (any computer)
-# Run it again at any time to change the settings.
+# HumanBoard setup wizard: asks a few questions and writes app/settings.toml (and app/secrets.env for the AI key).
+#   bash setup.sh
+# Run it again at any time to change the settings. To install and start HumanBoard on a server, use
+#   sudo bash deploy/docker-server.sh        (it runs this wizard by itself the first time)
 cd "$(dirname "$0")"
 command -v python3 >/dev/null || { echo "python3 is missing: sudo apt install python3"; exit 1; }
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || {

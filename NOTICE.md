@@ -25,7 +25,7 @@ widget is distributed under the AGPL v3.
 
 - **Toby's attribution.** The page footer shows "Toby © Yosha Iglesias, toby.tribychess.org" with a link. Keep it
   visible, in every language.
-- **Toby unmodified.** Install it with `app/tools/setup_toby.sh` and do not patch it. A modified Toby offered to the
+- **Toby unmodified.** Install it with `app/tools/get_toby.py` (`deploy/docker-server.sh` does it) and do not patch it. A modified Toby offered to the
   public would have to publish its source under the AGPL, and could not be called Toby.
 - **HumanBoard's source.** If you run a modified HumanBoard for others, offer them its source (AGPL section 13). Put
   your repository in `source_code` under `[website]` in `app/settings.toml`.

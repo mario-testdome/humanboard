@@ -6,13 +6,15 @@ Settings: [../docs/configuration.md](../docs/configuration.md).
 
 ## Run locally
 
-Linux or WSL2 (Ubuntu 24.04; Python 3.11+), Toby Light in `/opt/toby` (`sudo bash tools/setup_toby.sh` downloads it),
-or Toby Full in `/opt/toby-full` or `~/toby-full` for an NVIDIA GPU (`sudo bash tools/setup_toby.sh full`).
+Servers run HumanBoard in Docker (`../deploy/docker-server.sh`, [install](../docs/install.md)). For development it
+runs straight from this folder: Linux or WSL2 (Ubuntu 24.04; Python 3.11+), Toby Light in `/opt/toby`
+(`sudo python3 tools/get_toby.py` downloads it), or Toby Full in `/opt/toby-full` or `~/toby-full` for an NVIDIA GPU
+(`sudo python3 tools/get_toby.py --package full`).
 
 ```
 bash tools/setup.sh --dev        # .venv with aiohttp + python-chess (requirements.lock), plus pytest
-bash ../setup.sh --settings-only     # or copy settings.example.toml to settings.toml and edit it
-bash run.sh                          # or: bash run.sh other-settings.toml
+bash ../setup.sh                 # the settings wizard; or copy settings.example.toml to settings.toml and edit it
+bash run.sh                      # or: bash run.sh other-settings.toml
 ```
 
 - **Opening it.** Open http://localhost:8080; a board directly: http://localhost:8080/#A-7.
@@ -68,10 +70,11 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 
 | Script | Use |
 |---|---|
-| `../setup.sh [--settings-only]` | The setup wizard (`tools/wizard.py`, standard library only) |
-| `tools/setup.sh [--dev]` | Create or update `.venv` from `requirements.lock` |
+| `../deploy/docker-server.sh [demo\|tournament] [address] [website]` | Install and start on a server with Docker (GPU or CPU) |
+| `../setup.sh` | The settings wizard (`tools/wizard.py`, standard library only): `settings.toml` and `secrets.env` |
+| `tools/setup.sh [--dev]` | Create or update `.venv` from `requirements.lock` (development) |
 | `python3 tools/wizard.py --example` | Regenerate `settings.example.toml` after changing the wizard's file layout |
-| `tools/setup_toby.sh [full] [zip] [sha256] [dir]` | Install Toby (unmodified): Light to `/opt/toby`, or Full to `/opt/toby-full`; downloaded from its site and checked against its manifest unless a zip is given (`tools/get_toby.py`; `TOBY_SITE` sets a mirror); checks that it answers |
+| `tools/get_toby.py [--package light\|full] [--zip Z] [--sha256 S] [--dest D]` | Install Toby (unmodified): Light to `/opt/toby`, or Full to `/opt/toby-full`; downloaded from its site and checked against its manifest unless a zip is given (`TOBY_SITE` sets a mirror); checks that it answers. The Docker setup runs it |
 | `python -m humanboard.demo build` / `ai [--limit-usd N] [--redo] [--only 4,7]` | Make the demo pack (`demo/<games>.v2.pack.json.gz`): Toby's analysis and graphs, then AI coach texts; see the architecture doc |
 | `tools/llm_try.py [--n 20] [--positions 0:40,3:22] [--model M] [--facts] [--out file]` | The AI coach on demo pack positions, without a server: texts, times, cost (costs money, `--limit-usd`, default 0.20) |
 | `tools/fetch_vendor.sh`, `tools/copy_vendor.sh` | Refresh chessground and chessops in `web/vendor` (pinned versions, from npm tarballs) |
@@ -90,4 +93,5 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 - **Lichess.** Keep the User-Agent generic (`constants.USER_AGENT`) and respect 429 responses.
 - **Secrets.** `secrets.env`, `settings.toml` and other `settings-*.toml` files are local; never commit them (only
   the `*.example.toml` files are in git).
-- **Docker.** `../Dockerfile` has two targets, `tournament` and `demo` (`../compose.yaml`, `../compose.demo.yaml`).
+- **Docker.** `../Dockerfile` has two targets, `tournament` and `demo` (`../compose.yaml`, `../compose.demo.yaml`);
+  `../compose.gpu.yaml` adds Toby Full and the GPU on top of either.

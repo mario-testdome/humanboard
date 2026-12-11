@@ -1,6 +1,6 @@
 # A live broadcast of your tournament in Docker: HumanBoard + Caddy for HTTPS (docs/install.md, "Docker").
-# Easiest:  sudo bash deploy/docker-server.sh tournament [address] [website]
-# By hand:  app/settings.toml (bash setup.sh --settings-only);  app/secrets.env (may be empty);  a .env file here
+# Easiest:  sudo bash deploy/docker-server.sh   (asks the questions the first time; adds compose.gpu.yaml with a GPU)
+# By hand:  app/settings.toml (bash setup.sh);  app/secrets.env (may be empty);  a .env file here
 #           with DOMAIN=live.example.org (or :80 for plain HTTP at the IP address) and, if the page is embedded,
 #           EMBEDDED_IN=https://example.org;  then  docker compose up -d --build
 # Toby 2 is downloaded on the first start into the volume "toby" (checked against its manifest).

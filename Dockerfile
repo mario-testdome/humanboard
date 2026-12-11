@@ -26,5 +26,5 @@ FROM base AS demo
 COPY app/demo ./demo
 COPY app/settings-demo.example.toml ./settings.toml
 
-# a tournament: app/settings.toml (bash setup.sh --settings-only) and app/secrets.env are mounted into /app
+# a tournament: app/settings.toml (bash setup.sh) and app/secrets.env are mounted into /app
 FROM base AS tournament

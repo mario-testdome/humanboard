@@ -13,8 +13,9 @@ def engines(cfg):
     out = []
     for name, path in (("Toby", cfg["toby"]["path"]), ("Stockfish", cfg["toby"]["stockfish"])):
         if not os.path.isfile(path):
-            out.append(f"{name} was not found at {path}. Install Toby with the setup wizard (bash setup.sh) or "
-                       "tools/setup_toby.sh; Stockfish comes in the same package.")
+            out.append(f"{name} was not found at {path}. With Docker it is downloaded on the first "
+                       "start; else install it with sudo python3 tools/get_toby.py [--package full]. Stockfish comes "
+                       "in the same package.")
         elif not os.access(path, os.X_OK):
             out.append(f"{name} at {path} cannot be started (not executable): chmod +x {path}")
     return out
