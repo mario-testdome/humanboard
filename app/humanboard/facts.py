@@ -721,8 +721,11 @@ def plan_topic(board, t, ai):
     if not (t or {}).get("moves"):
         return None
     return {"key": f"plan:several:{stm}", "what": f"that {stm} has several plans",
-            "lines": [f"Several plans: players at this level split between several moves; say that {stm} has several "
-                      "reasonable plans, without naming any move."]}
+            "lines": [f"Several plans: players at this level split between several moves; say in your own words that "
+                      f"{stm} has a free choice of plans, without naming any move. Word it differently from the "
+                      "EARLIER TEXTS and from any stock phrase, in one short sentence. Where it fits, add one plain "
+                      "reason the position is open (e.g. both sides still developing, a closed center, many pieces "
+                      "on the board), only if the facts here support it; nothing else new."]}
 
 
 def quiet_topics(g, ply, a, ai, recent):

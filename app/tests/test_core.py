@@ -432,7 +432,9 @@ def test_a_position_without_news_gets_a_summary_not_an_invitation_to_fill(monkey
     assert "Standing: the practical chances are about even." in text and "Topic: Plan." in text
     assert "Main idea: White's 2.Nf3 (likely move)" in text
     white_moves(g, 2, [("g1f3", "Nf3", 0.3, None), ("d2d4", "d4", 0.3, None), ("c2c3", "c3", 0.2, None)])
-    assert "say that White has several reasonable plans, without naming any move" in facts(g, 2, g.analysis[2], {})
+    text = facts(g, 2, g.analysis[2], {})
+    assert "that White has a free choice of plans, without naming any move" in text
+    assert "differently from the EARLIER TEXTS" in text
 
 
 def test_quiet_plan_main_idea_is_relative_two_plans_are_equals_and_unseen_moves_are_not_named(monkeypatch):
