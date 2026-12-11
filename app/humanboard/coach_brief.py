@@ -1,7 +1,7 @@
 """The facts an AI coach text is written from (the language layer: the code reads the chess, the model only tells it).
 
 Everything comes from Toby's analysis (marks, how often players choose a move, practical chances) and from at most
-four Stockfish lines searched for this text (pipeline.coach_searches): the line from the position, the opponent's
+four Stockfish lines searched for this text (analysis.coach_searches): the line from the position, the opponent's
 threat (the side to move passing), the line after the better option the last move missed, and the line after a trap.
 python-chess only translates those lines into their outcome (mate, material won, a promotion) and lists the pieces;
 the code gives no one-move facts of its own (no "attacks X", no lists of checks or captures, except that the last
@@ -15,7 +15,7 @@ Rules from the review of the demo texts (11. 12. 2026):
 - Every move carries its side ("White 23.Rc3, Black 23...Bb7"), so the model never takes the opponent's reply for an
   option of the player to move.
 - Stockfish only explains Toby: the line shown for the side to move starts with a move the arrows do not mark ?!, ? or
-  ?? (pipeline searches Toby's best option when Stockfish's own move is not one), a trap is called a trap only when its
+  ?? (analysis searches Toby's best option when Stockfish's own move is not one), a trap is called a trap only when its
   line confirms it, and a line that contradicts the mark it should explain is left out.
 - The arrows the reader sees are listed with their marks and, where it tells something, how often players of other
   ratings choose them.
@@ -36,7 +36,7 @@ players at this level see"); a punishing line without an outcome is not given as
 
 Version 4.2 (11. 12. 2026), general rules for every form:
 - G1: the texts name moves without numbers (the facts keep them, so the model knows the order); a run of one side's
-  moves is joined with "then" (llm.MOVE_NUMBER is checked after the call, a warning in the log only).
+  moves is joined with "then" (coach.MOVE_NUMBER is checked after the call, a warning in the log only).
 - G3: a move of the side to move in a line or a plan is tagged "(likely move)" or "(a move few players at this level
   see)"; deeper moves of a line need no tag.
 - G4: "decided" only with a reason on the board (DECIDED_MATERIAL, DECIDED_WP or a mate), never from the rating or
@@ -53,9 +53,8 @@ import re
 import chess
 
 from . import openings
-from .features import NEGATIVE, best_option
+from .grading import NEGATIVE, PLAN_MIN_P, PV, best_option, main_move, shown_arrows, trap_move
 
-PV = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
 SIDE = {chess.WHITE: "White", chess.BLACK: "Black"}
 LINE_MIN, LINE_MAX = 4, 8  # plies of a line given to the model
 RECENT_SHOWN = 6           # plies of the move list given as moves
@@ -72,15 +71,12 @@ OPENING_MAX_PLY = 30       # the opening is named up to this ply ...
 OPENING_AFTER = 4          # ... and this many plies after the game left the named lines
 OPENING_NEXT = 4           # named continuations given at most
 SWING = 0.15               # a change in the mover's practical chances this big is a key moment even without a mark
-TRAP_P = 0.08              # a ? or ?? move chosen by at least this many players is a trap
 TRAP_CONFIRM = 0.10        # ... and only if Stockfish's line after it is this much worse (0..1) for the mover
 DANGER = 0.30              # chance the mover goes wrong (Toby's minefield) worth a headline
 RARE = 0.15                # a ! or !! move fewer players than this choose is a hidden chance
 RATING_GAP = 0.20          # a move this much more (or less) common at 2600 than at the players' rating is news
 RATING_MIN_PLY = 16        # ... but not in the opening, where it only tells repertoires apart
 FAVOURED = 0.65            # practical chances (expected score) at which one side is "clearly favoured"
-MAIN_RATIO = 1.5           # the most common move is the main idea when this many times as common as the next one
-PLAN_MIN_P = 0.10          # without a main idea, moves at least this common are the plans (two named, 3+ "several")
 DECIDED = 0.90             # practical chances at which the game is decided ...
 DECIDED_MATERIAL = 3       # ... but only with a reason on the board: this much more material,
 DECIDED_WP = 0.90          # ... or winning with perfect play (Stockfish), or a forced mate
@@ -252,28 +248,7 @@ def mover_wp(ln, white):
     return None if wp is None else (wp if white else 1 - wp)
 
 
-# ---- what to search (pipeline.coach_searches) and the threat ------------------------------------------------------
-def threat_board(board):
-    """The position with the side to move passing, or None where that makes no sense (in check, or so little
-    material that zugzwang matters)."""
-    if board.is_check():
-        return None
-    nonpawn = sum(PV[p.piece_type] for p in board.piece_map().values() if p.piece_type not in (chess.PAWN, chess.KING))
-    if nonpawn <= 6:
-        return None
-    b = board.copy()
-    b.push(chess.Move.null())
-    return b
-
-
-def trap_move(t):
-    """A trap: the ? or ?? move (Toby's marks) most players choose, if at least TRAP_P of them do; or None."""
-    if not t or not t.get("final"):
-        return None
-    traps = [m for m in t["moves"] if m.get("cls") == "mistake" and m["p"] >= TRAP_P]
-    return max(traps, key=lambda m: m["p"]) if traps else None
-
-
+# ---- the threat -----------------------------------------------------------------------------------------------
 def threat_lines(board, now, threat):
     """The opponent's threat, when it is concrete: the threat line ends in mate or wins material (2 pawn units or
     more), and passing would really help the opponent. The line is shown up to the point where the gain is made (a
@@ -324,16 +299,6 @@ def confirmed_trap(board, t, ai):
     if worse >= TRAP_CONFIRM or lost >= 2 or mated == board.turn:
         return trap
     return None
-
-
-def shown_arrows(t):
-    """The arrows the page draws (web/app.js boardShapes): the likeliest moves with p >= ARROW_MIN_P, at most ARROWS,
-    plus every ! or !! move."""
-    from . import constants as C
-    moves = (t or {}).get("moves") or []
-    shown = [m for m in moves if m["p"] >= C.ARROW_MIN_P][:C.ARROWS]
-    shown += [m for m in moves if m.get("mark") in ("very_good", "excellent") and m not in shown]
-    return shown
 
 
 def unseen_note(t, uci):
@@ -673,20 +638,6 @@ def game_said(g, ply):
     return out
 
 
-def main_move(t):
-    """The position's main idea (Q2): the most common likely move, when it has no ?!, ? or ?? mark, at least
-    PLAN_MIN_P of players choose it and it is at least MAIN_RATIO times as common as the next one; or None."""
-    shown = sorted(shown_arrows(t), key=lambda m: -m["p"])
-    if not shown:
-        return None
-    top = shown[0]
-    if top.get("mark") in NEGATIVE or top["p"] < PLAN_MIN_P:
-        return None
-    if len(shown) > 1 and top["p"] < MAIN_RATIO * shown[1]["p"]:
-        return None
-    return top
-
-
 def main_line(ai, uci):
     """The searched line that starts with move uci (main idea, best option or Stockfish's own line), or None."""
     for k in ("main", "best", "now"):
@@ -898,7 +849,7 @@ def off_list_text(t):
 
 
 # ---- the whole block --------------------------------------------------------------------------------------------------
-def facts(g, ply, a, ai):
+def brief_text(g, ply, a, ai):
     """The facts text for the coach text of position ply (brief()["text"])."""
     return brief(g, ply, a, ai)["text"]
 
@@ -918,7 +869,7 @@ def brief(g, ply, a, ai):
     quiet text), EARLIER TEXTS, then the headline and the form (moment()). icon: the icon the code puts first (key and
     event texts only), or None. standing: the standing key told in a quiet text (kept with the text), or None.
     said: {content key: what} of what the text says (G6, kept with the text), or None.
-    a: the position's analysis (Toby's final answer); ai: its Stockfish lines and graph (pipeline.coach_searches)."""
+    a: the position's analysis (Toby's final answer); ai: its Stockfish lines and graph (analysis.coach_searches)."""
     t = a["toby"]
     board = chess.Board(g.fens[ply])
     wtm = board.turn == chess.WHITE

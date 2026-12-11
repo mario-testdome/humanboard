@@ -36,12 +36,12 @@ The code, the settings and these documents use these words in one sense each.
 |---|---|
 | `ingest.py` | Follows each configured broadcast: picks the ongoing round, reads its PGN stream, reconnects with backoff, switches rounds, and syncs think times from the round's JSON. |
 | `state.py` | Games and their positions (full FEN per ply), clocks, ratings, time controls, results, analysis per ply; board corrections. |
-| `pipeline.py` | The job queue, the Toby workers, grading of played moves, recalculation on the clock, "moves by rating" curves, and the AI coach's Stockfish searches. |
+| `analysis.py` | The job queue, the Toby workers, grading of played moves, recalculation on the clock, "moves by rating" curves, and the AI coach's Stockfish searches. |
 | `engines.py` | Toby through its own UCI loop; Stockfish through python-chess. |
-| `features.py` | Turns Toby's output into what the page shows: marks (?? ? ?! ! !!), practical chances, chance of a mistake. |
-| `facts.py` | The facts the AI model gets for a coach text, in words (no engine numbers). |
+| `grading.py` | Turns Toby's output into what the page shows: marks (?? ? ?! ! !!), arrows, practical chances, chance of a mistake. |
+| `coach_brief.py` | What the AI coach should say: the facts the model gets for a coach text, in words (no engine numbers), and the form of the text. |
 | `openings.py` | Opening names by position, from the Lichess opening table in `data/openings`. |
-| `llm.py` | The call to the AI model, languages, daily cost cap. |
+| `coach.py` | The AI coach's call to the model, languages, daily cost cap. |
 | `server.py` | The page, JSON endpoints and the SSE hub. |
 | `config.py` | Reads `settings.toml` (organizer settings only) with their defaults; interface languages. |
 | `hardware.py` | Finds Toby (Full or Light) and the GPU, and sizes the processes for the machine. |
@@ -199,7 +199,7 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   A search stopped by its node limit in the middle of an iteration often reports only the first move or two of its
   line; the line and value of the last report with a whole line (`SF_PV_MIN` half-moves) are used instead. Beside the
   searches, the position's "moves by rating" graph, if it comes within `COACH_CURVE_WAIT_S`.
-- **Facts** (`facts.py`): the story of the last moves, the last move and its mark, the position (material and
+- **Facts** (`coach_brief.py`): the story of the last moves, the last move and its mark, the position (material and
   pieces in words), the threat (shown up to the point where it wins something), the arrows the reader sees with their
   marks, widths and roles (most common, only move, a strong move few players find, a trap) and, from half-move 16,
   how often players rated 2600 choose them when that differs, the practical chances, and lines of 4 to 8 half-moves
@@ -207,7 +207,7 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   only when its Stockfish line confirms Toby's mark, and a line that contradicts the mark it should explain is left
   out. A line that keeps material level says nothing about it. No engine numbers: what Stockfish thinks with perfect
   play is said in words only when it differs from the practical chances. Player names are never sent.
-- **Form** (`facts.moment`). The program chooses what the text leads with and its shape, which follows the
+- **Form** (`coach_brief.moment`). The program chooses what the text leads with and its shape, which follows the
   importance of the moment:
   - *key* (a forced mate, a ? or ?? move, a ! or !! move, a big swing, a decisive threat, an only move fewer than half
     the players find): a headline and up to two sentences, at most 75 words;
@@ -236,7 +236,7 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 - **Style.** Like a commentator: a headline (the news), then the supporting points. Moves are written without their
   number ("Black's Bd7"; the facts carry the numbers only to give the order), in American spelling. The widget shows the last move's mark ("?? Blunder") above the text, or a
   small grey "No big change" for a quiet text; the first sentence is bold only in key and event texts. The icon
-  (`facts.ICONS`: mate, threat, swing, time, trap, rescue) is chosen by the program (`facts.icon_hint`), only for key
+  (`coach_brief.ICONS`: mate, threat, swing, time, trap, rescue) is chosen by the program (`coach_brief.icon_hint`), only for key
   and event texts after a move without a mark; the program removes every emoji the model writes, makes curly
   apostrophes straight and puts the icon first in every language.
 - **Output.** There is no validator and no template: if the API fails, there is no key, or the daily cap is reached,

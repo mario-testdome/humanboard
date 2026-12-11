@@ -19,9 +19,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from humanboard import config as config_mod  # noqa: E402
 from humanboard.demo import ReplayGame, pack_path  # noqa: E402
-from humanboard.facts import facts  # noqa: E402
-from humanboard.llm import Coach  # noqa: E402
-from humanboard.pipeline import Pipeline  # noqa: E402
+from humanboard.coach_brief import brief_text  # noqa: E402
+from humanboard.coach import Coach  # noqa: E402
+from humanboard.analysis import Pipeline  # noqa: E402
 from humanboard.state import Tournament  # noqa: E402
 
 
@@ -100,7 +100,7 @@ async def main():
         print(f"=== {g.key} ply {ply} (after {last}) · Stockfish {t1 - t0:.1f} s · model {t2 - t1:.1f} s · "
               f"${en.get('usd', 0):.4f}")
         if a.facts:
-            print(facts(g, ply, an, ai))
+            print(brief_text(g, ply, an, ai))
             print("---")
         for lang, x in (res or {}).items():
             print(f"[{lang}] {x['text']}")
@@ -110,7 +110,7 @@ async def main():
             out.write(json.dumps({"game": gi, "key": g.key, "ply": ply, "last": last, "model": coach.model,
                                   "sf_ms": sf_ms[-1], "ai_ms": ai_ms[-1], "usd": en.get("usd"),
                                   "texts": {k: x["text"] for k, x in (res or {}).items()},
-                                  "facts": facts(g, ply, an, ai)}, ensure_ascii=False) + "\n")
+                                  "facts": brief_text(g, ply, an, ai)}, ensure_ascii=False) + "\n")
     if out:
         out.close()
 

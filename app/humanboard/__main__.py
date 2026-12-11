@@ -14,7 +14,7 @@ from aiohttp import web
 from . import config as config_mod
 from . import constants as C
 from .ingest import BroadcastFollower
-from .pipeline import Pipeline
+from .analysis import Pipeline
 from .server import Hub, make_app
 from .state import Tournament
 
@@ -26,8 +26,8 @@ async def main_async(cfg):
     hub = Hub(tournament)
     pipeline = Pipeline(cfg, tournament, hub.publish)
     if cfg["llm"].get("enabled"):
-        from .llm import Coach
-        pipeline.llm = Coach(cfg)
+        from .coach import Coach
+        pipeline.coach = Coach(cfg)
     tasks = pipeline.start()
     app = make_app(cfg, tournament, pipeline, hub)
     runner = web.AppRunner(app, access_log=None)

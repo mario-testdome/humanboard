@@ -29,7 +29,7 @@ RECLOCK_SHARE = 0.10
 # are written again on request (Mario 10. 12.: the same 5 points as the smallest mark, ?!)
 TEXT_STALE = 0.05
 
-# ---- marks and arrows (features.py) -----------------------------------------------------------------------------
+# ---- marks and arrows (grading.py) -----------------------------------------------------------------------------
 # ?! ? ?? for a move giving away at least these shares of the expected score against the best option; ! and !! for
 # a move within MARKS[0] of the best option that scores PRAISE[0] / PRAISE[1] more than the position's average, from
 # half-move PRAISE_MIN_PLY on (early on a good move is usually just preparation)

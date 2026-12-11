@@ -1,5 +1,5 @@
 """AI coach: the client of an OpenAI-compatible model (Responses API, Chat Completions or Azure OpenAI v1; llm in
-config.py). It writes a text from the facts in facts.py and the prompts in prompts/ (common.txt + system.txt), in every
+config.py). It writes a text from the facts in coach_brief.py and the prompts in prompts/ (common.txt + system.txt), in every
 language of the page in one call. No validator and no template: when the service fails, times out or the daily cost
 cap is reached, there is no text and the page says the AI coach is not available right now.
 """
@@ -16,11 +16,11 @@ from pathlib import Path
 import aiohttp
 
 from . import constants as C
-from .facts import brief, finish
+from .coach_brief import brief, finish
 
-log = logging.getLogger("llm")
+log = logging.getLogger("coach")
 APP = Path(__file__).resolve().parent.parent
-MOVE_NUMBER = re.compile(r"(?<!\w)\d+\.+\s?[KQRBNOa-h]")  # texts name moves without numbers (facts G1); a match is logged
+MOVE_NUMBER = re.compile(r"(?<!\w)\d+\.+\s?[KQRBNOa-h]")  # texts name moves without numbers (coach_brief G1); a match is logged
 
 
 HR_NOTE = ('For Croatian ("hr"): the sides are "Bijeli" and "Crni", declined as nouns (Bijelog, Bijelom, '
@@ -152,7 +152,7 @@ class Coach:
 
     async def write(self, g, ply, a, ai):
         """The coach text of position ply of game g in every language: {lang: {text, form, ms, usd?, standing?}}
-        (form: facts.FORMS, for the page; usd and standing in the English entry), or None when the AI coach is not
+        (form: coach_brief.FORMS, for the page; usd and standing in the English entry), or None when the AI coach is not
         available (no key, the daily cap reached, the call failed)."""
         if not self.key and not self.fake:
             return None
@@ -175,9 +175,9 @@ class Coach:
             if lang == "en":
                 out[lang]["usd"] = round(cost, 5)
                 if b["standing"]:
-                    out[lang]["standing"] = b["standing"]  # standing memory (facts.summary_lines)
+                    out[lang]["standing"] = b["standing"]  # standing memory (coach_brief.summary_lines)
                 if b.get("said"):
-                    out[lang]["said"] = b["said"]  # what the text says (facts G6)
+                    out[lang]["said"] = b["said"]  # what the text says (coach_brief G6)
             if MOVE_NUMBER.search(s):
                 log.warning("coach text %s ply %d (%s) names a move with its number: %s", g.key, ply, lang, s)
         return out

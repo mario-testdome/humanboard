@@ -67,7 +67,7 @@ def ai_coach(cfg):
     llm = cfg["llm"]
     if not llm.get("enabled"):
         return True, "AI coach: off"
-    from .llm import read_secret
+    from .coach import read_secret
     name = "AZURE_OPENAI_API_KEY" if ".azure.com" in llm["url"] else "OPENAI_API_KEY"
     if not read_secret(name):
         return False, (f"AI coach: on, but there is no API key ({name} in app/secrets.env). Run the setup wizard "

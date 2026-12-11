@@ -13,7 +13,7 @@ from pathlib import Path
 from aiohttp import web
 
 from . import constants as C
-from .llm import stage as text_stage
+from .coach import stage as text_stage
 
 log = logging.getLogger("server")
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -183,7 +183,7 @@ def make_app(cfg, tournament, pipeline, hub):
         """The future of position ply's coach text (every language), started once per position."""
         if fen in inflight:
             return inflight[fen]
-        llm = pipeline.llm
+        coach = pipeline.coach
 
         async def write():
             t0 = time.time()
@@ -193,7 +193,7 @@ def make_app(cfg, tournament, pipeline, hub):
             a = g.analysis.get(ply)
             if a is None or a.get("fen") != fen:
                 return "notready"
-            out = await llm.write(g, ply, a, ai)
+            out = await coach.write(g, ply, a, ai)
             if out is None:
                 return None
             pipeline.lat["coach"].append((time.time(), time.time() - t0))
@@ -228,8 +228,8 @@ def make_app(cfg, tournament, pipeline, hub):
                 await asyncio.sleep(random.uniform(*C.DEMO_AI_DELAY))
                 return web.json_response(res)
             return web.json_response({"off": True}, status=503)
-        llm = pipeline.llm
-        if llm is None or not llm.available():
+        coach = pipeline.coach
+        if coach is None or not coach.available():
             return web.json_response({"off": True}, status=503)
         if fen not in inflight:
             client, now = client_ip(req), time.time()

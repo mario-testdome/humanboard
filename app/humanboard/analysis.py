@@ -18,9 +18,10 @@ import chess
 
 from . import constants as C
 from .engines import Stockfish, Toby
-from .features import NEGATIVE, best_option, first_view, grade, set_after, toby_summary
+from .grading import (NEGATIVE, best_option, first_view, grade, main_move, set_after, shown_arrows, threat_board,
+                      toby_summary, trap_move)
 
-log = logging.getLogger("pipeline")
+log = logging.getLogger("analysis")
 
 
 class JobQueue:
@@ -75,7 +76,7 @@ class Pipeline:
         self.views = {}     # client id -> (game key, ply) on its board
         self.wanted = {}    # (game key, ply) -> when the AI coach asked for it (served first)
         self.held = {}      # game key -> ply whose analysis the demo is about to show (not sent to Toby)
-        self.llm = None     # the AI coach (llm.Coach) when it is on
+        self.coach = None   # the AI coach (coach.Coach) when it is on
         self.demo_entry = None  # demo: (game, ply, fen) -> the position's entry in the demo pack, or None
         self.on_done = None  # called with (game, ply) when a position's final analysis is there (demo pack builder)
         self.stats = collections.Counter()
@@ -350,16 +351,15 @@ class Pipeline:
             self.sf_free.put_nowait(sf)
 
     async def coach_searches(self, g, ply):
-        """Stockfish's evidence for the AI coach text of position ply (facts.py), searched once and kept in
+        """Stockfish's evidence for the AI coach text of position ply (coach_brief.py), searched once and kept in
         analysis["ai"]: "now" (the best line from here: how the last move is punished, or what the position is about),
         "threat" (the side to move passing), "better" (the line after Toby's best option in the previous position,
         when the last move got ?!, ? or ??) and "trap" (the line after a move many players choose here that Toby
         marks ? or ??), at most four searches side by side. Then "best": the line after Toby's best option here,
         when Stockfish's own first move has no arrow on the board or one marked ?!, ? or ??, so that the coach shows
         the move the arrows recommend and Stockfish only explains it (marks come from Toby, never from Stockfish).
-        "main": the line after the position's main idea (facts.main_move) when no other line starts with it. "curve": the
+        "main": the line after the position's main idea (grading.main_move) when no other line starts with it. "curve": the
         "moves by rating" graph, if it comes within COACH_CURVE_WAIT_S (otherwise the text goes without it)."""
-        from .facts import main_move, shown_arrows, threat_board, trap_move
         fen = g.fens[ply]
         a = self._slot(g, ply, fen)
         if "ai" in a:
@@ -417,7 +417,7 @@ class Pipeline:
             return round(xs[min(len(xs) - 1, int(q * len(xs)))], 2) if xs else None
         recent = lambda v: [x for t, x in v if t > time.time() - 600]
         return {
-            "llm": self.llm.status() if self.llm else None,
+            "llm": self.coach.status() if self.coach else None,
             "queue": self.q.sizes(),
             "views": sorted(set(self.views.values())),
             "stats": {k: round(v, 1) if isinstance(v, float) else v for k, v in self.stats.items()},

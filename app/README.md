@@ -30,15 +30,15 @@ bash run.sh                      # or: bash run.sh other-settings.toml
 .venv/bin/python -m pytest
 ```
 
-`tests/test_core.py` covers:
-- Toby output parsing, marks against the best option, the played move, the first and the deepened block;
-- the queue order and ranks, recalculation on the clock, the hardware plan;
-- "moves by rating" and the AI coach's Stockfish searches, the coach endpoint;
-- ratings, time controls, corrections and rating changes;
-- the SSE hub sending each client only what it shows;
-- settings, the wizard, demo mode (replay, the pack).
+| Test file | Covers |
+|---|---|
+| `tests/test_analysis.py` | Toby output parsing, marks against the best option, the played move, the first and the deepened block; the queue order and ranks, recalculation on the clock, the hardware plan, "moves by rating" |
+| `tests/test_coach.py` | The AI coach: its Stockfish searches, the brief (no engine numbers, lines, threats, traps, form, memory, openings), the call in every language, the coach endpoint |
+| `tests/test_server.py` | Ratings, time controls, corrections and rating changes; the SSE hub sending each client only what it shows |
+| `tests/test_settings.py` | `settings.toml` and the wizard |
+| `tests/test_demo.py` | Demo mode (replay, the pack) |
 
-`tests/test_facts.py` covers the facts for the AI coach (no engine numbers, roles, lines, threats).
+`tests/helpers.py` has the shared test data (a Toby answer, PGN and settings builders, a stand-in Toby).
 `python -m pyflakes humanboard tools tests` is the lint.
 
 ## Code
@@ -52,13 +52,13 @@ bash run.sh                      # or: bash run.sh other-settings.toml
 | `humanboard/check.py` | `--check`: settings, engines, broadcast links, AI key |
 | `humanboard/ingest.py` | Lichess round discovery, PGN stream, reconnects, round switching, think times for running clocks |
 | `humanboard/state.py` | Games, full FEN per ply, ratings, time controls, corrections, the overview sent to new viewers |
-| `humanboard/pipeline.py` | `JobQueue` (rank computed when a worker takes a job), Toby workers, grading of played moves, recalculation on the clock (checked every 30 s), "moves by rating" curves, the AI coach's Stockfish searches |
+| `humanboard/analysis.py` | `Pipeline` and `JobQueue` (rank computed when a worker takes a job), Toby workers, grading of played moves, recalculation on the clock (checked every 30 s), "moves by rating" curves, the AI coach's Stockfish searches |
 | `humanboard/engines.py` | Toby (own UCI loop: clocked `go infinite`, first and deepened block, `toby level ... dist`) and Stockfish (python-chess) |
-| `humanboard/features.py` | Marks on the practical-chances scale (against the best option), the played move, chance of a mistake, the first block's view |
+| `humanboard/grading.py` | What Toby's answer means: marks on the practical-chances scale (against the best option), the played move, chance of a mistake, the first block's view, the arrows shown, the main idea, a trap, the position for the threat search |
 | `humanboard/demo.py` | Demo mode: games replayed in a loop with analysis from a pack; `build` and `ai` commands that make the pack |
 | `humanboard/openings.py` | Opening names and ECO codes by position, from the Lichess opening table in `data/openings` |
-| `humanboard/facts.py` | The facts for the AI coach in words, no engine numbers (no player names): story, last move, position, threat, options with their roles, practical chances, the moment and icon |
-| `humanboard/llm.py` | The call to the model (Responses or Chat Completions), every language in one JSON answer, daily cost cap |
+| `humanboard/coach_brief.py` | The brief for the AI coach in words, no engine numbers (no player names): story, last move, position, threat, options with their roles, practical chances, the moment and icon |
+| `humanboard/coach.py` | The AI coach's call to the model (Responses or Chat Completions), every language in one JSON answer, daily cost cap |
 | `humanboard/server.py` | Page, JSON endpoints, per-viewer SSE (`/events` + `/api/sub`), cached gzip game data |
 | `web/` | Widget: `index.html`, `app.js`, `style.css`, `i18n/*.json`; chessground + chessops in `web/vendor` |
 | `prompts/` | AI coach prompts (`common.txt` shared, `system.txt` the coach text) |

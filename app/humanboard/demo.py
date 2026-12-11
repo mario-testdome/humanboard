@@ -26,7 +26,7 @@ import chess
 import chess.pgn
 
 from . import constants as C
-from .features import first_view
+from .grading import first_view
 from .ingest import game_event
 from .state import Tournament, parse_pgn_game
 
@@ -241,7 +241,7 @@ class DemoPlayer:
 # ---- building the analysis pack ------------------------------------------------------------------------------------
 async def build_async(cfg, games_path, out_path):
     """Toby's analysis of every position of the demo games and their "moves by rating" graphs, into a new pack."""
-    from .pipeline import Pipeline
+    from .analysis import Pipeline
 
     async def publish(event, data):
         pass
@@ -314,11 +314,11 @@ def save(pack, path):
 async def ai_async(cfg, games_path, limit_usd, redo=False, only=None):
     """Write the AI coach text of every pack position (every interface language, one call each) into the pack, with
     the Stockfish lines the live server would search for it. Each game's positions are written in ply order (one chain
-    per game, the games side by side), so that a text sees the earlier texts and their standing (facts.py). Resumable
+    per game, the games side by side), so that a text sees the earlier texts and their standing (coach_brief.py). Resumable
     (texts already there are kept unless redo); saved every 50 calls; stops at limit_usd. only: pack game indices
     (from 0) to write, or None for all."""
-    from .llm import Coach, stage
-    from .pipeline import Pipeline
+    from .coach import Coach, stage
+    from .analysis import Pipeline
 
     async def publish(event, data):
         pass
@@ -330,29 +330,29 @@ async def ai_async(cfg, games_path, limit_usd, redo=False, only=None):
     p = Pipeline(cfg, t, publish)
     p.curves.update(pack.get("curves") or {})  # the "moves by rating" graphs come from the pack (no Toby here)
     p.start_stockfish()
-    llm = Coach(cfg)
-    if not llm.key:
+    coach = Coach(cfg)
+    if not coach.key:
         sys.exit("No API key for the AI coach (app/secrets.env).")
-    langs = llm.out_langs()
+    langs = coach.out_langs()
     sem, state = asyncio.Semaphore(6), {"n": 0, "stop": False}
     t0 = time.time()
 
     async def one(g, ply, a):
         async with sem:
-            if state["stop"] or not llm.available():
+            if state["stop"] or not coach.available():
                 state["stop"] = True
                 return
             ai = await p.coach_searches(g, ply)
             for k in [k for k in a if k.startswith("llm")]:
                 a.pop(k)  # a failed call leaves no stale text for the next positions to read as an earlier one
-            out = await llm.write(g, ply, a, ai)
+            out = await coach.write(g, ply, a, ai)
             for lang, res in (out or {}).items():
                 a[stage(lang)] = res
             a.pop("ai", None)  # the lines are not kept in the pack
             state["n"] += 1
             if state["n"] % 50 == 0:
                 save(pack, pp)
-                log.info("%d calls, $%.2f, %.0f s", state["n"], llm.today_spent(), time.time() - t0)
+                log.info("%d calls, $%.2f, %.0f s", state["n"], coach.today_spent(), time.time() - t0)
 
     async def chain(g, todo):
         for ply, a in todo:
@@ -375,10 +375,10 @@ async def ai_async(cfg, games_path, limit_usd, redo=False, only=None):
     if state["stop"]:
         log.warning("limit of $%.2f reached; stopped (run again to continue)", limit_usd)
     await p.stop([])
-    if llm.session is not None:
-        await llm.session.close()
+    if coach.session is not None:
+        await coach.session.close()
     save(pack, pp)
-    log.info("done: %d calls, $%.2f, %.0f s; pack %s", state["n"], llm.today_spent(), time.time() - t0, pp)
+    log.info("done: %d calls, $%.2f, %.0f s; pack %s", state["n"], coach.today_spent(), time.time() - t0, pp)
 
 
 def main():

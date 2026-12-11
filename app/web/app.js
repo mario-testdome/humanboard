@@ -173,7 +173,7 @@ function gameKeysSorted() {
 
 /* ---------- move quality (arrows, tags) ---------- */
 // Mark of the move played from ply p (the move leading to ply p+1), on the scale of practical chances, computed by
-// the server (features.grade): ?! ? ?? by how much of the expected score the move gives away compared with the
+// the server (grading.grade): ?! ? ?? by how much of the expected score the move gives away compared with the
 // best option the player had; ! and !! for a move that keeps the chances and scores clearly more than what players
 // of this rating manage here on average. Never from Stockfish.
 const MARK = { inaccuracy: "?!", mistake: "?", blunder: "??", very_good: "!", excellent: "!!" };

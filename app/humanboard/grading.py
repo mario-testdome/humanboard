@@ -5,10 +5,19 @@ Values of a move m, all from the mover's point of view (expected score = wins + 
        has already looked one move further for its likeliest moves and its best one (engines.Toby).
 A played move Toby did not list has no such value; it gets Toby's chances in the position after it (after=True).
 Marks come from Toby's values only, never from Stockfish (Mario, 8. 12. 2026).
+
+Also what the analysis and the AI coach both read from Toby's answer: the arrows the page draws, the position's main
+idea, a trap, and the position the opponent's threat is searched in.
 """
+import chess
+
 from . import constants as C
 
 NEGATIVE = ("inaccuracy", "mistake", "blunder")  # "?!", "?" and "??"
+PV = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
+TRAP_P = 0.08              # a ? or ?? move chosen by at least this many players is a trap
+MAIN_RATIO = 1.5           # the most common move is the main idea when this many times as common as the next one
+PLAN_MIN_P = 0.10          # without a main idea, moves at least this common are the plans (two named, 3+ "several")
 GRADE_KEYS = ("cls", "mark", "drop")
 # what the move list and the AI coach need of the move played (copied from its entry in res["moves"])
 PLAYED_KEYS = ("uci", "san", "p", "wdl", "es", "after", "cls", "mark", "drop")
@@ -117,3 +126,48 @@ def grade(res, white_to_move, ply=None):
 def set_after(m, wdl_white, white_to_move):
     """A played move Toby did not list: its value is Toby's chances in the position after it (wdl_white)."""
     m.update(wdl=[round(x, 3) for x in wdl_white], es=round(mover_es(wdl_white, white_to_move), 4), after=True)
+
+
+# ---- what the arrows show, and what the coach's Stockfish searches (analysis.coach_searches) ----------------------
+def shown_arrows(t):
+    """The arrows the page draws (web/app.js boardShapes): the likeliest moves with p >= ARROW_MIN_P, at most ARROWS,
+    plus every ! or !! move."""
+    moves = (t or {}).get("moves") or []
+    shown = [m for m in moves if m["p"] >= C.ARROW_MIN_P][:C.ARROWS]
+    shown += [m for m in moves if m.get("mark") in ("very_good", "excellent") and m not in shown]
+    return shown
+
+
+def main_move(t):
+    """The position's main idea (Q2): the most common likely move, when it has no ?!, ? or ?? mark, at least
+    PLAN_MIN_P of players choose it and it is at least MAIN_RATIO times as common as the next one; or None."""
+    shown = sorted(shown_arrows(t), key=lambda m: -m["p"])
+    if not shown:
+        return None
+    top = shown[0]
+    if top.get("mark") in NEGATIVE or top["p"] < PLAN_MIN_P:
+        return None
+    if len(shown) > 1 and top["p"] < MAIN_RATIO * shown[1]["p"]:
+        return None
+    return top
+
+
+def trap_move(t):
+    """A trap: the ? or ?? move (Toby's marks) most players choose, if at least TRAP_P of them do; or None."""
+    if not t or not t.get("final"):
+        return None
+    traps = [m for m in t["moves"] if m.get("cls") == "mistake" and m["p"] >= TRAP_P]
+    return max(traps, key=lambda m: m["p"]) if traps else None
+
+
+def threat_board(board):
+    """The position with the side to move passing, or None where that makes no sense (in check, or so little
+    material that zugzwang matters)."""
+    if board.is_check():
+        return None
+    nonpawn = sum(PV[p.piece_type] for p in board.piece_map().values() if p.piece_type not in (chess.PAWN, chess.KING))
+    if nonpawn <= 6:
+        return None
+    b = board.copy()
+    b.push(chess.Move.null())
+    return b
