@@ -4,7 +4,7 @@
 [project]
 name = "humanboard"
 version = "0.2.0"
-description = "Live chess broadcast with human move prediction (Toby 2) and Stockfish, fed by Lichess broadcasts"
+description = "Live chess broadcast with human move prediction and practical chances (Toby 2), fed by Lichess broadcasts"
 readme = "README.md"
 license = "AGPL-3.0-only"
 requires-python = ">=3.11"

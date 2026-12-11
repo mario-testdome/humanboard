@@ -1,12 +1,14 @@
-"""Install Toby 2 (Linux light package, unmodified) for HumanBoard; the Python standard library only.
+"""Install Toby 2 (Linux package, unmodified) for HumanBoard; the Python standard library only.
 
-    python3 get_toby.py [--zip FILE] [--sha256 HEX] [--dest /opt/toby]
+    python3 get_toby.py [--package light|full] [--zip FILE] [--sha256 HEX] [--dest DIR]
 
-Without --zip it downloads the package named in Toby's manifest (https://toby.tribychess.org/toby_manifest.json,
-about 700 MB) and checks it against the SHA-256 given there. With --zip it installs that file (checked against
---sha256, or against the manifest when the file has the manifest's name and the site can be reached).
-Nothing happens when the same version is already installed in dest. The package also contains Stockfish, which
-HumanBoard uses for its own evaluations. Toby © Yosha Iglesias, toby.tribychess.org (AGPL v3): keep it unmodified.
+Light (CPU only, about 700 MB) goes to /opt/toby, Full (with the CUDA libraries for an NVIDIA GPU, about 3.7 GB) to
+/opt/toby-full: the places the program looks for them (constants.TOBY_PATHS). Without --zip it downloads the package
+named in Toby's manifest (https://toby.tribychess.org/toby_manifest.json) and checks it against the SHA-256 given
+there. With --zip it installs that file (checked against --sha256, or against the manifest when the file has the
+manifest's name and the site can be reached). Nothing happens when the same version is already installed in dest.
+The package also contains Stockfish, which HumanBoard uses for the AI coach.
+Toby © Yosha Iglesias, toby.tribychess.org (AGPL v3): keep it unmodified.
 """
 import argparse
 import hashlib
@@ -23,10 +25,13 @@ SITE = (os.environ.get("TOBY_SITE") or "https://toby.tribychess.org").rstrip("/"
 UA = {"User-Agent": "humanboard/0.2"}
 
 
-def manifest():
+DEST = {"light": "/opt/toby", "full": "/opt/toby-full"}
+
+
+def manifest(package):
     with urllib.request.urlopen(urllib.request.Request(SITE + "toby_manifest.json", headers=UA), timeout=30) as r:
         m = json.load(r)
-    return m["linux"]["light"]  # {"fichier": file name, "sha256": ..., "taille": size in bytes}
+    return m["linux"][package]  # {"fichier": file name, "sha256": ..., "taille": size in bytes}
 
 
 def download(name, size, path):
@@ -71,21 +76,24 @@ def handshake(toby):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--zip", help="a Toby-linux-light zip already on this machine (default: download it)")
+    ap.add_argument("--package", choices=["light", "full"], default="light",
+                    help="light (CPU only, default) or full (NVIDIA GPU)")
+    ap.add_argument("--zip", help="a Toby-linux zip already on this machine (default: download it)")
     ap.add_argument("--sha256", help="its SHA-256 (default: from the manifest)")
-    ap.add_argument("--dest", default="/opt/toby", help="where to install (default /opt/toby)")
+    ap.add_argument("--dest", help="where to install (default /opt/toby for light, /opt/toby-full for full)")
     a = ap.parse_args()
+    a.dest = a.dest or DEST[a.package]
 
     toby = os.path.join(a.dest, "Toby", "toby")
     sf = os.path.join(a.dest, "Toby", "stockfish", "stockfish")
     marker = os.path.join(a.dest, "installed.txt")  # the name of the package installed here
     m = None
     try:
-        m = manifest()
+        m = manifest(a.package)
     except Exception as e:
         if not a.zip:
-            sys.exit(f"Cannot read Toby's manifest ({e}). Download Toby-linux-light from {SITE} yourself and run "
-                     "this again with --zip FILE.")
+            sys.exit(f"Cannot read Toby's manifest ({e}). Download Toby-linux-{a.package} from {SITE} yourself and "
+                     "run this again with --zip FILE.")
         print(f"(Toby's manifest could not be read: {e})")
     name = os.path.basename(a.zip) if a.zip else m["fichier"]
     if os.path.isfile(toby) and os.path.isfile(marker) and open(marker).read().strip() == name:
@@ -117,8 +125,11 @@ def main():
         sys.exit("Toby did not answer; it needs Linux x86-64 with glibc 2.35+ (Ubuntu 22.04 or newer).")
     with open(marker, "w") as f:
         f.write(name + "\n")
-    print("Toby answers. If you did not use /opt/toby, set path under [advanced.toby] and [advanced.stockfish] "
-          "in settings.toml.")
+    if a.dest not in DEST.values():
+        print(f"Toby answers. Note: the program looks for Toby only in {DEST['light']} (Light) and "
+              f"{DEST['full']} or ~/toby-full (Full); move it there.")
+    else:
+        print("Toby answers.")
 
 
 if __name__ == "__main__":

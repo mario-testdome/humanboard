@@ -2,6 +2,7 @@
 !app/requirements.lock
 !app/humanboard/**
 !app/prompts/**
+!app/data/**
 !app/web/**
 !app/tools/get_toby.py
 !app/demo/**

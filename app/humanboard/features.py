@@ -8,7 +8,6 @@ Marks come from Toby's values only, never from Stockfish (Mario, 8. 12. 2026).
 """
 from . import constants as C
 
-PRAISE_MARKS = ("very_good", "excellent")    # "!" and "!!"
 NEGATIVE = ("inaccuracy", "mistake", "blunder")  # "?!", "?" and "??"
 GRADE_KEYS = ("cls", "mark", "drop")
 # what the move list and the AI coach need of the move played (copied from its entry in res["moves"])

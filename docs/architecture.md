@@ -40,6 +40,7 @@ The code, the settings and these documents use these words in one sense each.
 | `engines.py` | Toby through its own UCI loop; Stockfish through python-chess. |
 | `features.py` | Turns Toby's output into what the page shows: marks (?? ? ?! ! !!), practical chances, chance of a mistake. |
 | `facts.py` | The facts the AI model gets for a coach text, in words (no engine numbers). |
+| `openings.py` | Opening names by position, from the Lichess opening table in `data/openings`. |
 | `llm.py` | The call to the AI model, languages, daily cost cap. |
 | `server.py` | The page, JSON endpoints and the SSE hub. |
 | `config.py` | Reads `settings.toml` (organizer settings only) with their defaults; interface languages. |
@@ -232,8 +233,8 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   named positions, with how often players choose them. The names come from the Lichess opening table
   (`data/openings/{a,b,c,d,e}.tsv` from https://github.com/lichess-org/chess-openings, CC0 / public domain), looked up
   by position (EPD), so transpositions are found. The model may name only that opening and its typical idea.
-- **Style.** Like a commentator: a headline (the news), then the supporting points. Moves are written with their
-  number ("14...Bd7"), in American spelling. The widget shows the last move's mark ("?? Blunder") above the text, or a
+- **Style.** Like a commentator: a headline (the news), then the supporting points. Moves are written without their
+  number ("Black's Bd7"; the facts carry the numbers only to give the order), in American spelling. The widget shows the last move's mark ("?? Blunder") above the text, or a
   small grey "No big change" for a quiet text; the first sentence is bold only in key and event texts. The icon
   (`facts.ICONS`: mate, threat, swing, time, trap, rescue) is chosen by the program (`facts.icon_hint`), only for key
   and event texts after a move without a mark; the program removes every emoji the model writes, makes curly
@@ -264,7 +265,6 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   later, a coach text `DEMO_AI_DELAY` after it is asked for, as on a live server.
 - **Making a pack** (on a strong machine):
   - `python -m humanboard.demo build` runs Toby on every position;
-  - `python -m humanboard.demo convert` makes a version 2 pack from a version 1 pack, keeping its AI texts;
   - `python -m humanboard.demo ai [--limit-usd 5] [--redo] [--only 4,7]` adds the coach texts (with the Stockfish
     searches a live server would make), each game's positions in order so that every text sees the earlier ones
     (games side by side); `--only` takes pack game indices from 0. It is resumable and saves every 50 calls.
@@ -288,13 +288,14 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 
 `hardware.py` sizes the processes for the machine, at start:
 
-- **Toby package and device.** With an NVIDIA GPU (`nvidia-smi`, unless `CUDA_VISIBLE_DEVICES` hides it) Toby Full
-  runs its network on the GPU; without one, Toby Light runs on the CPU. The Stockfish used is the one shipped with
-  Toby.
+- **Toby package and device.** With an NVIDIA GPU (`nvidia-smi`, unless `CUDA_VISIBLE_DEVICES` hides it) and Toby
+  Full installed (`/opt/toby-full` or `~/toby-full`), Full runs its network on the GPU; otherwise Toby Light
+  (`/opt/toby`) runs on the CPU. The setup wizard and the Docker images install Light;
+  `sudo bash app/tools/setup_toby.sh full` installs Full. The Stockfish used is the one shipped with Toby.
 - **Stockfish pool** (AI coach only): 8 processes (4 below 8 vCPUs), one thread each, at `nice +5` so that Toby
   wins the cores at a peak. A process starts when first used.
-- **Toby processes:** on a GPU 4 (`TOBY_GPU_MAX`), and no more than its free memory holds (0.9 GB each, 1 GB kept
-  free); on a CPU one per 4 vCPUs, 2 to 6. The pools overlap the cores on purpose: positions arrive in bursts and
+- **Toby processes:** on a GPU 4 (`TOBY_GPU_MAX`), but no more than one per 2 vCPUs (one vCPU kept for the rest)
+  and no more than its free memory holds (0.9 GB each, 1 GB kept free); on a CPU one per 4 vCPUs (one kept), 2 to 6. The pools overlap the cores on purpose: positions arrive in bursts and
   the queue absorbs a short peak.
 - **Sizing by measurement** (Ryzen 9 5950X + RTX 4060, 40 boards): a Toby position costs ~3.4 cpu-s on the GPU
   (2.4 of it in Toby's own Stockfish children) and 12-14 cpu-s on a CPU; a coach package ~1.9 cpu-s. The worst

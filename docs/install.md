@@ -12,7 +12,10 @@ see [Docker](#docker).
    IPv6) at your DNS provider with the server's IP address. HTTPS starts working once this record is in place.
 3. **Toby 2**: nothing to do. The wizard (and the Docker setup) downloads "Toby-linux-light" from
    <https://toby.tribychess.org> and checks it against the SHA-256 in the site's `toby_manifest.json`. A zip you
-   downloaded yourself and copied to your home folder is used instead, if the wizard finds it.
+   downloaded yourself and copied to your home folder is used instead, if the wizard finds it. On a server with an
+   NVIDIA GPU, add "Toby-linux-full" after the wizard (about 3.7 GB, the NVIDIA driver must be installed):
+   `sudo bash app/tools/setup_toby.sh full`, then `sudo systemctl restart humanboard`; the program then runs Toby on
+   the GPU.
 4. **The Lichess broadcast links** of the tournament (one per group, or one for all groups).
 5. Optional, for the AI coach: an OpenAI or Azure OpenAI API key.
 
@@ -94,8 +97,10 @@ Toby does nearly all the work: one call per position. Stockfish runs only for AI
 - The program sizes itself at start (see [Processes and threads](architecture.md#processes-and-threads)); the
   wizard's check and `/api/status` (`machine`) print what it chose. The AI coach's Stockfish pool (8 processes) runs
   at a lower priority than Toby.
-- **RAM.** Up to about 2.5 GB per Toby process plus 2 GB. The README has a [table](../README.md#how-big-a-server).
-- **Disk.** Toby needs about 2 GB (Full more, with its CUDA libraries).
+- **RAM.** About 1.5 GB per Toby process with Light, about 3 GB with Full (with its Stockfish helpers), plus 2 GB.
+  The README has a [table](../README.md#how-big-a-server).
+- **Disk.** Toby Light takes 1.3 GB installed, Full 5.4 GB (with its CUDA libraries); the download needs room for
+  the zip as well while it is installed (0.7 / 3.7 GB).
 - **A demo server** (wizard: "What should this server show?" → demo) replays finished games whose analysis is
   computed in advance, so it computes nothing. The smallest shared server is enough, for example Hetzner CX23
   (2 vCPU, 4 GB RAM, about €6 a month with an IPv4 address, December 2026).
@@ -104,8 +109,9 @@ Toby does nearly all the work: one call per position. Stockfish runs only for AI
 
 The wizard runs these steps; you can run them by hand instead.
 
-1. `sudo bash app/tools/setup_toby.sh` downloads Toby, checks it and installs it in `/opt/toby` (or
-   `sudo bash app/tools/setup_toby.sh <zip> [sha256]` for a zip you downloaded).
+1. `sudo bash app/tools/setup_toby.sh` downloads Toby Light, checks it and installs it in `/opt/toby` (or
+   `sudo bash app/tools/setup_toby.sh <zip> [sha256]` for a zip you downloaded). With an NVIDIA GPU, also
+   `sudo bash app/tools/setup_toby.sh full` (into `/opt/toby-full`).
 2. `sudo useradd --system --home /srv/humanboard humanboard && sudo chown -R humanboard: /srv/humanboard` creates
    the service user.
 3. `sudo -u humanboard bash app/tools/setup.sh` creates the Python environment.
@@ -175,6 +181,7 @@ same command again after `git pull`.
    settings: `docker compose restart app`. After `git pull`: run the `up -d --build` command again.
 
 The program sizes its processes from the vCPUs the container sees (see [Choosing a server](#choosing-a-server)).
+The images run Toby Light on the CPU only (no GPU is passed into the container); for a GPU server use the wizard.
 
 ## Terms
 

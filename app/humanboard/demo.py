@@ -26,7 +26,7 @@ import chess
 import chess.pgn
 
 from . import constants as C
-from .features import first_view, grade
+from .features import first_view
 from .ingest import game_event
 from .state import Tournament, parse_pgn_game
 
@@ -34,9 +34,9 @@ log = logging.getLogger("demo")
 PACK_VERSION = 2
 
 
-def pack_path(games_path, version=PACK_VERSION):
+def pack_path(games_path):
     p = Path(games_path)
-    return p.with_name(p.stem + (f".v{version}" if version > 1 else "") + ".pack.json.gz")
+    return p.with_name(f"{p.stem}.v{PACK_VERSION}.pack.json.gz")
 
 
 def read_games(path):
@@ -311,36 +311,6 @@ def save(pack, path):
         json.dump(pack, f, separators=(",", ":"))
 
 
-TOBY_KEYS = ("moves", "wdl", "nMoves", "mine", "played", "ratings", "clocks")
-MOVE_KEYS = ("uci", "san", "p", "wdl", "es", "after", "played")
-
-
-def convert(old):
-    """A version 1 pack (made with Stockfish beside Toby) as a version 2 pack: Toby's answers (the same Toby, so the
-    same values) graded again by features.grade, without the Stockfish results; the AI coach texts are kept."""
-    new = {"version": PACK_VERSION, "label": old.get("label", ""), "made": old.get("made"), "games": [],
-           "curves": old.get("curves") or {}}
-    for pg in old["games"]:
-        an = {}
-        for ply, a in pg["analysis"].items():
-            t = a.get("toby") or {}
-            if not t.get("moves"):
-                continue
-            nt = {k: t[k] for k in TOBY_KEYS if k in t}
-            nt["moves"] = [{k: m[k] for k in MOVE_KEYS if k in m} for m in t["moves"]]
-            if nt.get("played"):
-                nt["played"] = {k: nt["played"][k] for k in MOVE_KEYS if k in nt["played"]}
-            nt["final"] = True
-            grade(nt, int(ply) % 2 == 0, int(ply))
-            b = {"fen": a["fen"], "toby": nt}
-            for k, v in a.items():
-                if k.startswith("llm") and isinstance(v, dict) and v.get("text") and v.get("source", "llm") == "llm":
-                    b[k] = {x: v[x] for x in ("text", "form", "standing", "said", "usd", "ms") if x in v}
-            an[ply] = b
-        new["games"].append({"group": pg["group"], "pgn": pg["pgn"], "analysis": an})
-    return new
-
-
 async def ai_async(cfg, games_path, limit_usd, redo=False, only=None):
     """Write the AI coach text of every pack position (every interface language, one call each) into the pack, with
     the Stockfish lines the live server would search for it. Each game's positions are written in ply order (one chain
@@ -415,8 +385,8 @@ def main():
     from . import config as config_mod
     from .__main__ import default_settings
     ap = argparse.ArgumentParser(description="HumanBoard demo pack: build (Toby's analysis of the demo games), "
-                                             "convert (from a version 1 pack), ai (the AI coach texts; costs money)")
-    ap.add_argument("command", choices=["build", "convert", "ai"])
+                                             "ai (the AI coach texts; costs money)")
+    ap.add_argument("command", choices=["build", "ai"])
     ap.add_argument("--config", default=default_settings(), help="settings file")
     ap.add_argument("--games", help="demo PGN (default: [demo] games from the settings)")
     ap.add_argument("--limit-usd", type=float, default=5.0, help="ai: stop after spending this much (default 5)")
@@ -435,13 +405,6 @@ def main():
         sys.exit(2)
     if a.command == "build":
         asyncio.run(build_async(cfg, games, pack_path(games)))
-    elif a.command == "convert":
-        src = pack_path(games, 1)
-        with gzip.open(src, "rt", encoding="utf-8") as f:
-            old = json.load(f)
-        new = convert(old)
-        save(new, pack_path(games))
-        print(f"wrote {pack_path(games)} from {src} ({sum(len(x['analysis']) for x in new['games'])} positions)")
     else:
         if not pack_path(games).exists():
             print(f"No analysis pack yet ({pack_path(games)}): run  python -m humanboard.demo build  first",

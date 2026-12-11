@@ -33,7 +33,7 @@ humans reach). The interface is in English and Croatian, and each other language
 |---|---|
 | Games | A **Lichess broadcast** of the tournament: one for all groups, or one per group. Any delay set on the broadcast (for example 15 minutes) is respected automatically, because HumanBoard reads the public broadcast. |
 | Server | One rented Linux server for the tournament days. With 16 cores it can follow about 40 classical games; see [How big a server](#how-big-a-server). |
-| Toby 2 | Free download from <https://toby.tribychess.org>: the Full package on a server with an NVIDIA GPU, else the Light package (CPU only). Both contain Stockfish. It is not part of this repository. |
+| Toby 2 | Free download from <https://toby.tribychess.org>, not part of this repository. The setup wizard installs the Light package (CPU only, about 700 MB); on a server with an NVIDIA GPU also install the Full package (about 3.7 GB) with `sudo bash app/tools/setup_toby.sh full`, and the program uses it. Both contain Stockfish. |
 | Domain | A subdomain such as `live.example.org` pointing at the server, for HTTPS. |
 | Website | Any site that can embed an iframe (Tilda, WordPress, plain HTML). |
 | Optional | An OpenAI or Azure OpenAI API key for the AI coach, with a daily spending cap. |
@@ -68,7 +68,8 @@ desktop 16-core (Ryzen 9 7950X class) or about 64 cloud vCPUs, and should be che
   viewers' screens first.
 - **Faster games need more.** A rapid game (for example 15+10) produces moves about five times as fast as a
   classical one, so count it as about five games. Blitz is not a target.
-- **RAM** is about 1.5 GB per Toby worker plus 1 to 2 GB for the rest.
+- **RAM** is about 1.5 GB per Toby process with Light and about 3 GB with Full (each with its Stockfish helpers;
+  measured December 2026), plus 1 to 2 GB for the rest.
 - **The demo** computes nothing live and runs on the smallest shared server (2 vCPU, 4 GB).
 
 Details and how to check the load during a test: [Choosing a server](docs/install.md#choosing-a-server).
@@ -82,7 +83,9 @@ sudo git clone https://github.com/mario-testdome/humanboard.git /srv/humanboard
 cd /srv/humanboard && sudo bash setup.sh
 ```
 
-The wizard downloads Toby 2 from its site and checks it against the site's checksum (about 700 MB).
+The wizard downloads Toby 2 (Light, about 700 MB) from its site and checks it against the site's checksum. With an
+NVIDIA GPU, add the Full package afterwards: `sudo bash app/tools/setup_toby.sh full`, then
+`sudo systemctl restart humanboard`.
 
 The setup wizard asks about the tournament, the Lichess broadcast links, the page and the AI coach, installs
 everything, sets up HTTPS and prints the code to embed the page. All answers end up in one plain settings file,
@@ -111,7 +114,7 @@ works right after installation and runs on the smallest server ([sizing](docs/in
 HumanBoard was created by Mario Živić for the live broadcast of [New Zagreb Classic](https://newzgclassic.com).
 
 HumanBoard is free software under the **GNU Affero General Public License v3** ([LICENSE](LICENSE)).
-- The page links to its source code in the credits. If you run a modified version for others, the AGPL requires you
+- The page links to its source code in the credits once `source_code` is set. If you run a modified version for others, the AGPL requires you
   to offer them its source: set `source_code` under `[website]` in the settings to your repository.
 - Toby is used unmodified and keeps its attribution: "Toby © Yosha Iglesias, toby.tribychess.org".
 

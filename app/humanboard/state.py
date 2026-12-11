@@ -61,9 +61,6 @@ class Game:
     def ply(self):
         return len(self.moves)
 
-    def is_current(self, ply, fen):
-        return ply == self.ply and self.fens[ply] == fen
-
     def fen_at(self, ply):
         return self.fens[ply] if 0 <= ply < len(self.fens) else None
 

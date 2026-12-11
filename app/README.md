@@ -7,7 +7,7 @@ Settings: [../docs/configuration.md](../docs/configuration.md).
 ## Run locally
 
 Linux or WSL2 (Ubuntu 24.04; Python 3.11+), Toby Light in `/opt/toby` (`sudo bash tools/setup_toby.sh` downloads it),
-or Toby Full in `/opt/toby-full` or `~/toby-full` for an NVIDIA GPU.
+or Toby Full in `/opt/toby-full` or `~/toby-full` for an NVIDIA GPU (`sudo bash tools/setup_toby.sh full`).
 
 ```
 bash tools/setup.sh --dev        # .venv with aiohttp + python-chess (requirements.lock), plus pytest
@@ -34,7 +34,7 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 - "moves by rating" and the AI coach's Stockfish searches, the coach endpoint;
 - ratings, time controls, corrections and rating changes;
 - the SSE hub sending each client only what it shows;
-- settings, the wizard, demo mode (replay, the version 2 pack, converting a version 1 pack).
+- settings, the wizard, demo mode (replay, the pack).
 
 `tests/test_facts.py` covers the facts for the AI coach (no engine numbers, roles, lines, threats).
 `python -m pyflakes humanboard tools tests` is the lint.
@@ -53,12 +53,15 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 | `humanboard/pipeline.py` | `JobQueue` (rank computed when a worker takes a job), Toby workers, grading of played moves, recalculation on the clock (checked every 30 s), "moves by rating" curves, the AI coach's Stockfish searches |
 | `humanboard/engines.py` | Toby (own UCI loop: clocked `go infinite`, first and deepened block, `toby level ... dist`) and Stockfish (python-chess) |
 | `humanboard/features.py` | Marks on the practical-chances scale (against the best option), the played move, chance of a mistake, the first block's view |
-| `humanboard/demo.py` | Demo mode: games replayed in a loop with analysis from a pack; `build`, `convert` and `ai` commands that make the pack |
+| `humanboard/demo.py` | Demo mode: games replayed in a loop with analysis from a pack; `build` and `ai` commands that make the pack |
+| `humanboard/openings.py` | Opening names and ECO codes by position, from the Lichess opening table in `data/openings` |
 | `humanboard/facts.py` | The facts for the AI coach in words, no engine numbers (no player names): story, last move, position, threat, options with their roles, practical chances, the moment and icon |
 | `humanboard/llm.py` | The call to the model (Responses or Chat Completions), every language in one JSON answer, daily cost cap |
 | `humanboard/server.py` | Page, JSON endpoints, per-viewer SSE (`/events` + `/api/sub`), cached gzip game data |
 | `web/` | Widget: `index.html`, `app.js`, `style.css`, `i18n/*.json`; chessground + chessops in `web/vendor` |
 | `prompts/` | AI coach prompts (`common.txt` shared, `system.txt` the coach text) |
+| `data/openings/` | Lichess opening table (`a.tsv` … `e.tsv`, CC0), for `openings.py` |
+| `demo/` | Demo games (`nzc2026.pgn`) and their analysis pack (`nzc2026.v2.pack.json.gz`) |
 | `tests/` | Unit tests |
 
 ## Tools
@@ -68,9 +71,9 @@ bash run.sh                          # or: bash run.sh other-settings.toml
 | `../setup.sh [--settings-only]` | The setup wizard (`tools/wizard.py`, standard library only) |
 | `tools/setup.sh [--dev]` | Create or update `.venv` from `requirements.lock` |
 | `python3 tools/wizard.py --example` | Regenerate `settings.example.toml` after changing the wizard's file layout |
-| `tools/setup_toby.sh [zip] [sha256] [dir]` | Install Toby (unmodified) to `/opt/toby`: downloaded from its site and checked against its manifest unless a zip is given (`tools/get_toby.py`; `TOBY_SITE` sets a mirror); checks that it answers |
-| `python -m humanboard.demo build` / `convert` / `ai [--limit-usd N] [--redo]` | Make the demo pack (`demo/<games>.v2.pack.json.gz`): Toby's analysis and graphs, then AI coach texts; see the architecture doc |
-| `tools/llm_try.py [--n 20] [--model M] [--out file]` | The AI coach on demo positions, without a server: texts, times, cost (costs money, `--limit-usd`, default 0.20) |
+| `tools/setup_toby.sh [full] [zip] [sha256] [dir]` | Install Toby (unmodified): Light to `/opt/toby`, or Full to `/opt/toby-full`; downloaded from its site and checked against its manifest unless a zip is given (`tools/get_toby.py`; `TOBY_SITE` sets a mirror); checks that it answers |
+| `python -m humanboard.demo build` / `ai [--limit-usd N] [--redo] [--only 4,7]` | Make the demo pack (`demo/<games>.v2.pack.json.gz`): Toby's analysis and graphs, then AI coach texts; see the architecture doc |
+| `tools/llm_try.py [--n 20] [--positions 0:40,3:22] [--model M] [--facts] [--out file]` | The AI coach on demo pack positions, without a server: texts, times, cost (costs money, `--limit-usd`, default 0.20) |
 | `tools/fetch_vendor.sh`, `tools/copy_vendor.sh` | Refresh chessground and chessops in `web/vendor` (pinned versions, from npm tarballs) |
 
 **Updating dependencies.**

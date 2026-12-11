@@ -173,4 +173,5 @@ The instructions for the AI model are in `app/prompts/`:
 | `common.txt` | Audience, voice, rules and how to read the facts. `{event_name}`, `{event_kind}` and `{audience}` are filled in from the settings. |
 | `system.txt` | The coach text of a position. |
 
-`tools/llm_try.py` tries prompt changes on the running program's positions. Changes take effect after a restart.
+`tools/llm_try.py` tries prompt changes on positions of the demo pack, without a running server. The program reads
+the prompts at start, so changes take effect after a restart.

@@ -1143,19 +1143,3 @@ def test_demo_without_pack_analyses_live(tmp_path):
         await d.show(d.games[0], 1)
         assert p.q.jobs  # the current position goes to Toby
     asyncio.run(go())
-
-
-def test_old_demo_pack_is_converted_without_stockfish():
-    from humanboard.demo import convert
-    old_t = toby_summary(parse_block(BLOCK), white_to_move=True, ply=0)
-    old_t["moves"][0].update(cpLoss=0, maia=0.5, tempting=False, es0=0.5)
-    old_t.update(sfCheck={"x": 1}, covered=0.9, reeval=True, level="view", final=True)
-    old = {"version": 1, "label": "D", "made": "2026-12-08", "curves": {"f": {}},
-           "games": [{"group": "A", "pgn": "p", "analysis": {"0": {
-               "fen": "f0", "sf": {"cp": 1}, "threat": None, "toby": old_t,
-               "llm": {"source": "llm", "text": "Hi", "usd": 0.01, "ms": 9}, "llm_hr": {"source": "template", "text": "x"}}}}]}
-    new = convert(old)
-    a = new["games"][0]["analysis"]["0"]
-    assert set(a) == {"fen", "toby", "llm"} and a["llm"] == {"text": "Hi", "usd": 0.01, "ms": 9}
-    assert set(a["toby"]["moves"][0]) <= {"uci", "san", "p", "wdl", "es", "cls", "mark", "drop"}
-    assert a["toby"]["final"] and a["toby"]["moves"][2]["mark"] == "blunder" and new["version"] == 2
