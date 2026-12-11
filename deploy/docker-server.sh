@@ -4,6 +4,9 @@
 #   sudo bash deploy/docker-server.sh                     the settings in app/settings.toml (asked the first time)
 #   sudo bash deploy/docker-server.sh demo [ADDRESS] [WEBSITE]          the demo, also without settings
 #   sudo bash deploy/docker-server.sh tournament [ADDRESS] [WEBSITE]
+#   sudo bash deploy/docker-server.sh archive [ADDRESS] [WEBSITE]       a finished tournament on a small server: needs
+#          humanboard-archive.tar.gz (deploy/export-archive.sh on the tournament server) in this folder; computes
+#          nothing, so no GPU, no Toby download and almost no CPU
 # ADDRESS: the page's address, e.g. live.example.org, already pointing at this server (DNS); HTTPS is set up for
 #          it. Default: domain from app/settings.toml; without one, plain HTTP at the server's IP address.
 # WEBSITE: the site that shows the page in an iframe, e.g. https://example.org (space-separated if several).
@@ -21,9 +24,21 @@ WEBSITE="${3:-}"
 cd "$(dirname "$0")/.."
 [ "$(id -u)" = 0 ] || { echo "Run it with sudo."; exit 1; }
 case "$MODE" in
-  ""|demo|tournament) ;;
-  *) echo "usage: sudo bash deploy/docker-server.sh [demo|tournament] [ADDRESS] [WEBSITE]"; exit 1 ;;
+  ""|demo|tournament|archive) ;;
+  *) echo "usage: sudo bash deploy/docker-server.sh [demo|tournament|archive] [ADDRESS] [WEBSITE]"; exit 1 ;;
 esac
+if [ "$MODE" = archive ]; then
+  if [ -f humanboard-archive.tar.gz ]; then
+    echo "== Unpacking humanboard-archive.tar.gz (saved games and settings)"
+    tar xzf humanboard-archive.tar.gz
+    chmod -R a+rX archive
+  fi
+  [ -f archive/humanboard.sqlite ] && [ -f app/settings.toml ] || {
+    echo "No archive here: copy humanboard-archive.tar.gz (made by deploy/export-archive.sh on the tournament"
+    echo "server) into $(pwd) and run this again."
+    exit 1
+  }
+fi
 
 # Windows (WSL): Docker Desktop provides Docker and the GPU pass-through; nothing is installed here
 DESKTOP=""
@@ -71,7 +86,9 @@ fi
 } > .env
 cat .env
 
-if [ "$MODE" = demo ]; then FILES=(-f compose.demo.yaml); else FILES=(-f compose.yaml); fi
+if [ "$MODE" = demo ]; then FILES=(-f compose.demo.yaml)
+elif [ "$MODE" = archive ]; then FILES=(-f compose.archive.yaml)
+else FILES=(-f compose.yaml); fi
 if [ -f app/settings.toml ]; then
   [ -f app/secrets.env ] || : > app/secrets.env
   if [ "$MODE" = demo ]; then
@@ -80,7 +97,9 @@ if [ -f app/settings.toml ]; then
   fi
 fi
 
-if [ "${HUMANBOARD_GPU:-}" != off ] && command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
+if [ "$MODE" = archive ]; then
+  echo "== Archive: nothing is computed (no GPU, no Toby)"
+elif [ "${HUMANBOARD_GPU:-}" != off ] && command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
   echo "== NVIDIA GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"
   if [ -n "$DESKTOP" ]; then
     :  # Docker Desktop passes the GPU through by itself
@@ -110,7 +129,7 @@ fi
 
 echo "== Starting (the first time it also downloads Toby 2, which takes a few minutes)"
 docker compose "${FILES[@]}" up -d --build
-docker compose "${FILES[@]}" logs toby | tail -3
+[ "$MODE" = archive ] || docker compose "${FILES[@]}" logs toby | tail -3
 echo
 PAGE="http://<IP address of this server>"
 [ -n "$DESKTOP" ] && PAGE="http://localhost"

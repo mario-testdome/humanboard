@@ -74,9 +74,9 @@ def test_demo_replay_shows_arrows_then_marks_and_keeps_texts_across_loops(tmp_pa
         assert len(rg.store) == 5 and await p.by_rating([], rg.fens[1]) == {"grid": [1000], "moves": []}
         g = await d.show(rg, 2)
         # the new position's analysis is not there at once: the arrows first, then the rest, as on a live server
-        assert g.key == "A-2" and g.ply == 2 and g.result == "*" and sorted(g.analysis) == [0, 1]
+        assert g.key == "A-1-2" and g.ply == 2 and g.result == "*" and sorted(g.analysis) == [0, 1]
         await p.set_view(1, g, 2)
-        assert p.held == {"A-2": 2} and not p.q.jobs  # a viewer looking does not send it to Toby
+        assert p.held == {"A-1-2": 2} and not p.q.jobs  # a viewer looking does not send it to Toby
         await asyncio.sleep(0.07)
         assert g.analysis[2]["toby"] == {"final": False, "moves": [{"uci": "a2a3", "san": "a3", "p": 0.5}]}
         assert ("analysis", 2, False) in events

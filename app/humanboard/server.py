@@ -25,14 +25,15 @@ def sse(event, data):
 
 class Hub:
     """Fan-out of events to SSE clients, each getting only what its screen shows (POST /api/sub):
-      * rows: groups whose game list is on screen ("*" = all), plus followed games: a thin "row" event per
-        change of a game and a thin "rowa" event when the current position gets its practical chances;
+      * rows + round: groups whose game list is on screen ("*" = all) in the round shown (None: the current one): a
+        thin "row" event per change of a game and a thin "rowa" event when the current position gets its practical
+        chances;
       * game: the open game: every "game" event (moves) and every "analysis" event of that game.
-    A client that cannot keep up is disconnected."""
+    Other events ("rounds", "broadcast") go to everyone. A client that cannot keep up is disconnected."""
 
     def __init__(self, tournament):
         self.t = tournament
-        self.clients = {}  # queue -> subscription {"rows": set, "follow": set, "game": key or None}
+        self.clients = {}  # queue -> subscription {"rows": set, "round": int or None, "game": key or None}
         self.by_id = {}    # client id -> queue
         self.ids = itertools.count(1)
 
@@ -40,22 +41,26 @@ class Hub:
     def parse_sub(d):
         rows = d.get("rows")
         rows = {"*"} if rows is None else set(rows if isinstance(rows, list) else [rows])
-        return {"rows": rows, "follow": set(d.get("follow") or []), "game": d.get("game")}
+        rnd = d.get("round")
+        return {"rows": rows, "round": rnd if isinstance(rnd, int) else None, "game": d.get("game")}
 
-    def _wants_row(self, s, key):
-        g = self.t.games.get(key)
-        return key in s["follow"] or "*" in s["rows"] or (g is not None and g.group in s["rows"])
+    @staticmethod
+    def _wants_row(s, g, cur):
+        if g is None or g.round != (s["round"] if s["round"] is not None else cur):
+            return False
+        return "*" in s["rows"] or g.group in s["rows"]
 
     async def publish(self, event, data):
         if event == "analysis" and data["key"] in self.t.games:
             self.t.games[data["key"]].aver += 1  # the cached full game JSON is out of date
         full = row = None
+        cur = self.t.current_round() if event in ("game", "analysis") and self.clients else None
         for q, s in list(self.clients.items()):
             if event in ("game", "analysis"):
                 key = data["key"]
                 if s["game"] == key:
                     msg = full = full or sse(event, data)
-                elif self._wants_row(s, key):
+                elif self._wants_row(s, self.t.games.get(key), cur):
                     if row is None:
                         row = self._row(event, data) or b""
                     msg = row
@@ -120,26 +125,41 @@ def make_app(cfg, tournament, analyser, hub):
     async def state(_):
         return web.json_response(tournament.overview())
 
-    game_cache = {}  # key -> (version, gzip bytes, plain bytes): one serialisation per change, for all viewers
+    def json_body(req, cache, ckey, ver, make):
+        """A JSON answer serialised once per version for all viewers (gzip when the browser takes it)."""
+        c = cache.get(ckey)
+        if c is None or c[0] != ver:
+            body = json.dumps(make(), separators=(",", ":")).encode()
+            c = cache[ckey] = (ver, gzip.compress(body, 5), body)
+        if "gzip" in req.headers.get("Accept-Encoding", ""):
+            return web.Response(body=c[1], content_type="application/json",
+                                headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
+        return web.Response(body=c[2], content_type="application/json")
+
+    game_cache, round_cache = {}, {}
 
     @routes.get("/api/game/{key}")
     async def game(req):
         g = tournament.games.get(req.match_info["key"])
         if g is None:
             raise web.HTTPNotFound()
-        ver = (g.lichess_id, g.rev, g.aver)
-        c = game_cache.get(g.key)
-        if c is None or c[0] != ver:
-            body = json.dumps(g.full(), separators=(",", ":")).encode()
-            c = game_cache[g.key] = (ver, gzip.compress(body, 5), body)
-        if "gzip" in req.headers.get("Accept-Encoding", ""):
-            return web.Response(body=c[1], content_type="application/json",
-                                headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
-        return web.Response(body=c[2], content_type="application/json")
+        return json_body(req, game_cache, g.key, g.version(), g.full)
+
+    @routes.get("/api/round/{n}")
+    async def round_games(req):
+        """The overview rows of one round: {round, games}."""
+        try:
+            n = int(req.match_info["n"])
+        except ValueError:
+            raise web.HTTPBadRequest(text="bad round")
+        gs = [g for g in tournament.games.values() if g.round == n]
+        ver = tuple(sorted((g.key, g.version()) for g in gs))
+        return json_body(req, round_cache, n, ver, lambda: {"round": n, "games": tournament.round_games(n)})
 
     @routes.post("/api/sub")
     async def subscribe(req):
-        """What a connected client shows: {id, rows: [groups] or "*", follow: [keys], game: key or null}."""
+        """What a connected client shows: {id, rows: [groups] or "*", round: n or null, game: key or null,
+        view: ply}."""
         try:
             d = await req.json()
             q = hub.by_id[int(d["id"])]
@@ -176,41 +196,14 @@ def make_app(cfg, tournament, analyser, hub):
 
     # demo: the AI coach texts come from the demo pack (never written while it loops)
     demo = cfg["demo"]["enabled"]
-    inflight = {}   # fen -> future of a coach text being written (one call writes every language)
+    archive = bool(cfg.get("archive"))  # an archive server shows saved texts and graphs only
     coach_calls = collections.defaultdict(collections.deque)  # client -> times of texts asked to be written
-
-    def text_for(g, ply, fen):
-        """The future of position ply's coach text (every language), started once per position."""
-        if fen in inflight:
-            return inflight[fen]
-        coach = analyser.coach
-
-        async def write():
-            t0 = time.time()
-            if not await analyser.ready(g, ply, fen):
-                return "notready"
-            ai = await analyser.coach_searches(g, ply)
-            a = g.analysis.get(ply)
-            if a is None or a.get("fen") != fen:
-                return "notready"
-            out = await coach.write(g, ply, a, ai)
-            if out is None:
-                return None
-            analyser.lat["coach"].append((time.time(), time.time() - t0))
-            for lg, res in out.items():
-                a[text_stage(lg)] = res
-                if g.fen_at(ply) == fen:
-                    await hub.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": text_stage(lg),
-                                                   "data": res})
-            return out
-        fut = inflight[fen] = asyncio.ensure_future(write())
-        fut.add_done_callback(lambda _f: inflight.pop(fen, None))
-        return fut
 
     @routes.post("/api/coach")
     async def coach(req):
         """The AI coach text of a game position: {key, ply, lang} -> {text}; {off: true} when the AI coach is not
-        available. Written once on request (the AI coach tab is open), kept and sent to everyone watching."""
+        available, {none: true} on an archive server without a saved text. Written once (on request, or by the
+        analyser for every position), kept and sent to everyone watching."""
         d = await body(req)
         g, ply = position(d)
         lang = d.get("lang") if d.get("lang") in cfg["_langs"] else "en"
@@ -228,10 +221,12 @@ def make_app(cfg, tournament, analyser, hub):
                 await asyncio.sleep(random.uniform(*C.DEMO_AI_DELAY))
                 return web.json_response(res)
             return web.json_response({"off": True}, status=503)
+        if archive:
+            return web.json_response({"none": True})
         coach = analyser.coach
         if coach is None or not coach.available():
             return web.json_response({"off": True}, status=503)
-        if fen not in inflight:
+        if (g.key, ply, fen) not in analyser.coach_inflight:
             client, now = client_ip(req), time.time()
             t = coach_calls[client]
             while t and t[0] < now - 3600:
@@ -240,7 +235,7 @@ def make_app(cfg, tournament, analyser, hub):
                 return web.json_response({"limit": True}, status=429)
             t.append(now)
         try:
-            out = await asyncio.shield(text_for(g, ply, fen))
+            out = await asyncio.shield(analyser.coach_text(g, ply, fen))
         except Exception:
             log.exception("coach failed")
             return web.json_response({"off": True}, status=503)
@@ -257,15 +252,21 @@ def make_app(cfg, tournament, analyser, hub):
         fen = g.fen_at(ply)
         if analyser._game_over(fen):
             return web.json_response({"over": True})
-        res = await analyser.by_rating(g.moves[:ply], fen)
+        a = g.analysis.get(ply)
+        if a and a.get("fen") == fen and a.get("curve"):
+            return web.json_response(a["curve"])
+        if archive:
+            return web.json_response({"none": True})
+        res = await analyser.by_rating(g.moves[:ply], fen, (g.key, ply))
         if res is None:
             return web.json_response({"busy": True}, status=503)
         return web.json_response(res)
 
     @routes.get("/api/status")
     async def status(_):
-        return web.json_response({"machine": cfg["_derived"], "clients": len(hub.clients),
-                                  "games": len(tournament.games), **analyser.status()})
+        return web.json_response({"machine": cfg["_derived"], "archive": archive, "clients": len(hub.clients),
+                                  "games": len(tournament.games), "rounds": tournament.rounds_info(),
+                                  **analyser.status()})
 
     @routes.get("/events")
     async def events(req):
@@ -276,7 +277,6 @@ def make_app(cfg, tournament, analyser, hub):
         cid = next(hub.ids)
         await resp.write(b"retry: 3000\n" + sse("hello", {"id": cid}) + sse("snapshot", tournament.overview()))
         hub.clients[q] = Hub.parse_sub({"rows": req.query.get("rows", "*").split(","),
-                                         "follow": [k for k in req.query.get("follow", "").split(",") if k],
                                          "game": req.query.get("game") or None})
         hub.by_id[cid] = q
         try:

@@ -76,18 +76,31 @@ https://example.org`. Without an address the page is served over plain HTTP at t
 | What did the AI coach cost today? | `ai_coach.spent_today_usd` in `/api/status`. |
 | Errors | `docker compose logs -f app` in `/srv/humanboard` (the script prints the exact command). A status line is logged every minute. |
 
-- **Restarting** (`sudo bash deploy/docker-server.sh`, or `docker compose restart app`) is safe at any time. Games
-  reload from Lichess at once; the analysis is computed again, current positions first.
+- **Restarting** (`sudo bash deploy/docker-server.sh`, or `docker compose restart app`) is safe at any time. The
+  games and their analysis are saved (every 10 s and on stopping) in the `store` volume, in
+  `/app/store/humanboard.sqlite`; after a restart they are back at once and only new moves are computed. A file
+  saved for other broadcasts is kept aside under a dated name, and a new one is started.
 - **Corrections** of wrongly entered moves on Lichess are handled automatically.
 - **If the analysis falls behind** (`marks` p90 above about 10 s while games are live), the server is too small.
   Current positions and the positions viewers look at still go first; move to a bigger server.
 - **A settings problem** stops the program with a one-sentence message in the log; Docker keeps restarting it
   until the file is fixed.
 
-## After the event
+## After the event: the archive
 
-Nothing needs saving: all state is in memory. Stop everything (`docker compose down` in `/srv/humanboard`), delete
-the server at your provider and remove the DNS record. If the AI key was made only for the event, revoke it.
+The finished games can stay online for weeks or months on a very small server (1 vCPU, 1 GB of memory is plenty):
+the archive serves the saved games with all their arrows, graphs and AI texts and computes nothing (no Toby, no
+Stockfish, no AI calls; positions that were never analysed show without analysis).
+
+1. On the tournament server, while it still runs: `bash deploy/export-archive.sh`. It writes
+   `humanboard-archive.tar.gz` (the saved games and the settings).
+2. Copy that file to the new server, into a checkout of this repository, and run
+   `sudo bash deploy/docker-server.sh archive` there. It unpacks the file and starts the archive
+   (`compose.archive.yaml`: the program with `--archive`, the file mounted read-only, and Caddy for HTTPS).
+3. Point the DNS record at the new server, then stop the tournament server (`docker compose down` in
+   `/srv/humanboard`) and delete it at your provider. If the AI key was made only for the event, revoke it.
+
+To end the archive, stop it and delete the server; the tarball is the whole record of the event.
 
 **Updating HumanBoard:**
 

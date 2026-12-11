@@ -2,14 +2,17 @@
 
 HumanBoard is one Python program (asyncio, aiohttp) on one server. It follows Lichess broadcasts, analyses every
 position with Toby 2, a human-like engine, and serves a static widget plus one Server-Sent Events (SSE) stream per
-viewer. Stockfish runs only for the AI coach, when a viewer asks for a text. There is no database, no cache server and
-no admin interface: all state is in memory and is rebuilt from Lichess on restart.
+viewer. Stockfish runs only for the AI coach. All rounds of the broadcasts are kept, and the games with everything
+computed for them are saved in one SQLite file (`store.py`), so a restart computes nothing twice. There is no cache
+server and no admin interface. The same program in archive mode (`--archive`) serves a copy of that file on a small
+server and computes nothing.
 
 ```
 Lichess broadcast ──PGN stream──▶ ingest ──▶ tournament state ──▶ queue ──▶ Toby processes
-                                                  ▲                               │
-viewers ◀──SSE (only what each screen shows)── hub ◀──── results ◀───────────────┘
-        ──POST (what I look at, coach, moves by rating)──▶ server ──▶ Stockfish pool ──▶ LLM (on request)
+                                              ▲      │                            │
+viewers ◀──SSE (only what each screen shows)── hub ◀─┼── results ◀───────────────┘
+        ──POST (what I look at, coach, moves by rating)──▶ server ──▶ Stockfish pool ──▶ LLM
+                                                     └──▶ SQLite file (every 10 s)
 ```
 
 ## Terms
@@ -19,8 +22,8 @@ The code, the settings and these documents use these words in one sense each.
 | Term | Meaning |
 |---|---|
 | Broadcast | A tournament's live page on Lichess. Lichess's API calls this object `tour`; HumanBoard says broadcast and *broadcast id* everywhere (the 8-character code at the end of its link). |
-| Round | One round of a broadcast, with its own *round id*. The program follows the round being played. |
-| Game | One game of the round. Its key is group and board, such as `A-7`. |
+| Round | One round of a broadcast, with its own *round id* and its number (from 1, its place in the broadcast). The program streams the round being played and reads the others once. |
+| Game | One game of a round. Its key is group, round and board, such as `A-3-7`. |
 | Group | A section shown together (Open A). Set per broadcast, or by board ranges within one broadcast. |
 | Board | The game's board number in its round. |
 | Ply | A half-move: one move by one side. Positions are numbered by ply, 0 being the start position. |
@@ -43,6 +46,7 @@ The code, the settings and these documents use these words in one sense each.
 | `openings.py` | Opening names by position, from the Lichess opening table in `data/openings`. |
 | `coach.py` | The AI coach's call to the model, languages, daily cost cap. |
 | `server.py` | The page, JSON endpoints and the SSE hub. |
+| `store.py` | The SQLite file of saved games; the saver, export and the archive's read-only use. |
 | `config.py` | Reads `settings.toml` (organizer settings only) with their defaults; interface languages. |
 | `hardware.py` | Finds Toby (Full or Light) and the GPU, and sizes the processes for the machine. |
 | `constants.py` | Every internal value (thresholds, nodes, timeouts, prices), with a comment each. |
@@ -59,13 +63,38 @@ For each broadcast, `BroadcastFollower`:
    game, the program first looks up its broadcast (`/api/broadcast/-/-/{round id}`).
 2. Streams `/api/stream/broadcast/round/{id}.pgn`. Lichess first sends every game of the round, then the full PGN of
    a game whenever it changes.
-3. Every minute it reads the broadcast again. When another round becomes current, it drops the old round's games
+3. Every other round that has started is read once from its PGN export (`/api/broadcast/round/{id}.pgn`), one
+   request at a time; after a 429 the rest wait for the next minute. A round that was being followed is read once
+   more when the program moves on, so its final moves and results are in.
+4. Every minute it reads the broadcast again. When another round becomes current, it keeps the old round's games
    and follows the new one. It also reads the round's JSON for `thinkTime`, so a running clock is known even right
    after a restart.
-4. On errors it reconnects with backoff (2 s doubling to 60 s). After a 429 from Lichess it waits 60 s.
+5. On errors it reconnects with backoff (2 s doubling to 60 s). After a 429 from Lichess it waits 60 s.
 
 Every position of every game is queued for Toby as it arrives. Because only the public broadcast is read, any delay
-set on the broadcast applies to HumanBoard too.
+set on the broadcast applies to HumanBoard too. Two games with one board number in a round (a replaced game left on
+Lichess): one without moves never replaces one with moves.
+
+**Rounds on the page.** The rounds of all broadcasts are merged by number (round 3 of Open A and of Open B are one
+round 3). A round is live if a broadcast plays it, finished if all have finished it, upcoming if none has started it.
+The current round is the highest live one, else the highest one with games. A `rounds` event tells viewers when the
+list or the current round changes.
+
+## Saved games
+
+`store.py` keeps one SQLite file (`/app/store/humanboard.sqlite` in Docker, the `store` volume; `HUMANBOARD_STORE`
+overrides the path). It has one table `games` (key, round, the whole game as JSON: moves, clocks, players and every
+position's analysis, graph and texts) and a small `meta` table (the broadcasts the file belongs to, the round lists).
+
+- **Saving.** Every 10 s (`SAVE_S`) the saver writes the games whose moves or analysis changed (`Game.version()`), in
+  a thread, and once more on stopping (SIGTERM). WAL mode; nothing else writes the file.
+- **Start.** The games are loaded, then Lichess is read as usual: unchanged games keep their analysis, new moves are
+  computed. A file whose broadcasts differ from the settings is renamed with the date and a new one is started.
+- **Export.** `python -m humanboard.store export FILE` copies the live file consistently (SQLite backup);
+  `info [FILE]` counts games per round. `deploy/export-archive.sh` packs it with the settings for the archive.
+- **Archive** (`--archive` or `HUMANBOARD_ARCHIVE=1`, `compose.archive.yaml`). The file is opened read-only
+  (`immutable`), no broadcast is followed and no engine, Stockfish or model is started; graphs and texts come only
+  from the file (`{none: true}` otherwise).
 
 **Corrections.** When a game's moves change before the last known move (an arbiter fixing a wrongly entered move),
 the analysis after the divergence is dropped. Viewers get the moves from the changed index on. When a rating
@@ -92,7 +121,7 @@ Stockfish is not part of a position's analysis. It runs only for an AI coach tex
 program looks at the current position of each ongoing game and gives it to Toby again once the player to move has
 used at least `RECLOCK_MIN_S` (120) seconds and `RECLOCK_SHARE` (10 %) of the clock they had at the last
 calculation. If the chances moved by 5 points or more (`TEXT_STALE`, the same step as the smallest mark ?!), an AI text written
-for the old chances is dropped and written again on request.
+for the old chances is dropped and written again.
 
 ### Move quality
 
@@ -134,29 +163,38 @@ viewers look at now:
 
 | Rank | What |
 |---|---|
-| 0 | A position on a viewer's board, one the AI coach is waiting for, and "moves by rating" curves |
-| 1 | The current position of every game |
+| 0 | A position on a viewer's board, one the AI coach is waiting for, and a "moves by rating" curve someone asked for |
+| 1 | The current position of every ongoing game (and of the current round's games), then its curve |
 | 2 | Other positions of games someone has open, the moves after the viewed one first, nearest first |
-| 3 | Everything else |
+| 3 | Everything else (positions of earlier rounds, read after a restart), then their curves |
 
-Within a rank, the oldest job goes first. A job already queued is not queued twice. Running jobs are never
+Within a rank, the oldest job goes first.
+
+**Graphs and texts for every position.** After a position's deepened block its "moves by rating" curve is queued
+(`want_curve`; a curve already computed for the same position in another game is copied). The AI coach loop
+(`coach_loop`, every `COACH_AUTO_S`, up to `COACH_AUTO_PARALLEL` calls at once) writes texts by itself: first the
+current position of every ongoing game, then, game by game, the first position without a text (current round first,
+then by round, group and board), so each game's texts are written in move order and can read the earlier ones. A
+position whose analysis or curve went missing is queued again (`COACH_RETRY_S`). A job already queued is not queued twice. Running jobs are never
 interrupted. The widget tells the server what it is looking at (`POST /api/sub` with the game and ply); a disconnect
 clears the viewer's entry.
 
 ## Streaming to viewers
 
-Each viewer opens one SSE stream, `GET /events?rows=<groups or *>&follow=<keys>&game=<key>`. The first message is
-`hello` with a client id, then a `snapshot` of all games. The viewer then updates its subscription with
+Each viewer opens one SSE stream, `GET /events?rows=<groups or *>&round=<n>&game=<key>`. The first message is
+`hello` with a client id, then a `snapshot` with the rounds and the current round's games; another round's list comes
+from `GET /api/round/{n}`. The viewer then updates its subscription with
 `POST /api/sub` whenever the screen changes. The hub sends each client only what it shows:
 
 | Event | Sent to | Content |
 |---|---|---|
 | `game` | viewers of that game | Game meta plus moves (and FENs) from the first changed index |
 | `analysis` | viewers of that game | One result for one ply (`toby`, first or deepened; `coach`, `coach_hr`) |
-| `row` | viewers of the game's group in the list, or followers | Game meta without moves |
+| `row` | viewers of the game's group and round in the list (no round: the current one) | Game meta without moves |
 | `rowa` | the same | Practical chances of the current position only |
 | `broadcast` | everyone | Round name and status (live, finished, reconnecting) |
-| `snapshot` | everyone | All games, after a round switch |
+| `rounds` | everyone | The round list and the current round, when they change |
+| `snapshot` | a new connection | The rounds and the current round's games |
 
 A client that cannot keep up (2000 queued messages) is disconnected and reconnects by itself (`retry: 3000`). A
 keepalive comment goes out every 15 s.
@@ -171,21 +209,24 @@ shared by all viewers.
 | `GET /` | The widget page, with the event's title, short name, colour and languages filled in |
 | `GET /static/...` | Widget files (browsers revalidate them, so updates reach viewers on reload) |
 | `GET /events` | SSE stream (above) |
-| `GET /api/state` | Overview of all games and broadcasts, and the values the widget uses |
+| `GET /api/state` | The rounds, the current round's games, the broadcasts, and the values the widget uses |
+| `GET /api/round/{n}` | The games of round n (list rows) |
 | `GET /api/game/{key}` | One game with all analysis |
-| `GET /api/status` | `machine` (what the program started), clients, queue sizes per rank, viewed positions, counters, latencies of the last 10 minutes (`first`, `marks`, `searches`, `coach`), AI spending |
-| `POST /api/sub` | `{id, rows, follow, game, view}`: what a client shows |
-| `POST /api/byrating` | `{key, ply}`: move distributions for ratings 1000 to 2800 (kept per position) |
-| `POST /api/coach` | `{key, ply, lang}`: the AI coach text; `503 {off: true}` when the AI is not available, `409 {notready: true}` when Toby's analysis did not come in time, `429 {limit: true}` past the per-viewer limit |
+| `GET /api/status` | `machine` (what the program started), clients, queue sizes per rank, viewed positions, counters, latencies of the last 10 minutes (`first`, `marks`, `searches`, `coach`), AI spending, `archive`, rounds |
+| `POST /api/sub` | `{id, rows, round, game, view}`: what a client shows |
+| `POST /api/byrating` | `{key, ply}`: move distributions for ratings 1000 to 2800 (saved with the position) |
+| `POST /api/coach` | `{key, ply, lang}`: the AI coach text; `503 {off: true}` when the AI is not available, `409 {notready: true}` when Toby's analysis did not come in time, `429 {limit: true}` past the per-viewer limit; `{none: true}` in the archive when no text was saved |
 
-Limit per viewer address: 120 coach texts an hour. AI texts are written once per position and language, then shared.
+Limit per viewer address: 120 coach texts an hour that are not written yet. AI texts are written once per position,
+then shared and saved.
 
 ## AI coach
 
 The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
 
-- **When.** A text is written only when a viewer has the AI coach tab open on a game position. Requests for the same
-  position while it is written wait for that one call.
+- **When.** For every position of every game, by itself (see Queue), and at once for a position a viewer has the AI
+  coach tab open on. Requests for the same position while it is written wait for that one call. The daily cap
+  (`daily_limit_usd`) stops both; a text costs about $0.0075, so 40 boards cost about $24 a round.
 - **Evidence.** First the position's Toby analysis (the deepened block). Then up to four Stockfish searches side by
   side in the Stockfish pool (`Analyser.coach_searches`), each limited by nodes, so the same position always gets the
   same lines:
@@ -277,8 +318,11 @@ The AI coach is off unless `enabled = "on"` under `[ai_coach]`.
   - two columns (board, analysis) from 700 px wide, and on phones held sideways;
   - three columns (game list, board, analysis) from 1100 px wide.
   The board grows and shrinks between fixed limits, and the game list is never taller than the board column.
-- **Saved settings.** Language, followed players, the selected group and the analysis tab are kept in the
-  browser's local storage (`hb.*` keys).
+- **Rounds.** Numbered chips under the groups pick the round (the live one has a red dot, rounds not started are
+  greyed out); a viewer on an earlier round gets a "Back to the live round" link and is not moved on when a new round
+  starts. A viewer on the current round moves on with it. A game's link carries its round (`#A-3-7`).
+- **Saved settings.** Language, the selected group and the analysis tab are kept in the browser's local storage
+  (`hb.*` keys).
 - **Viewer's own moves.** Viewers can move pieces to try their own line; "Back to game" returns to the broadcast.
   A line gets no analysis at all: Toby is a model of human play and is reliable only in positions humans reach
   (after a viewer left the queen hanging, it gave the capture about 10 %). The panel says so.

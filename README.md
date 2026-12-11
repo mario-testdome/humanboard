@@ -17,15 +17,15 @@ For every position of every game it shows, from **Toby 2**, a human-like engine:
   players of that rating usually manage there; a grey arrow is a good move. Tap an arrow, or the piece that just
   moved, for its numbers.
 
-On request, under the board:
+Under the board, for every position of every game (written by themselves, current positions first):
 
 - a **"moves by rating"** graph showing how the choice of move changes from rating 1000 to 2800;
 - **AI coach** texts in plain language from any OpenAI-compatible model. The facts come from Toby and from a few
   lines **Stockfish** checks for the text; the language model only puts them into words.
 
-Stockfish is not shown on the page: no evaluation, no engine lines. Viewers can follow players (their games go to the
-top of the list) and try their own moves on the board, without analysis (a human model is reliable only in positions
-humans reach). The interface is in English and Croatian, and each other language is one JSON file.
+All rounds stay available, as on Lichess: viewers pick a round under the groups. Stockfish is not shown on the page:
+no evaluation, no engine lines. Viewers can try their own moves on the board, without analysis (a human model is
+reliable only in positions humans reach). The interface is in English and Croatian, and each other language is one JSON file.
 
 ## What an organizer needs
 
@@ -38,7 +38,9 @@ humans reach). The interface is in English and Croatian, and each other language
 | Website | Any site that can embed an iframe (Tilda, WordPress, plain HTML). |
 | Optional | An OpenAI or Azure OpenAI API key for the AI coach, with a daily spending cap. |
 
-Nothing has to be stored or backed up. All state lives in memory and is rebuilt from Lichess on restart.
+The games and everything computed for them are saved in one SQLite file, so a restart computes nothing twice. After
+the event that file can be moved to a very small server that only shows the finished games, with all their analysis
+and texts, and computes nothing (see [docs/install.md](docs/install.md#after-the-event-the-archive)).
 
 ### How big a server
 

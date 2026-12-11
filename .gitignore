@@ -7,6 +7,9 @@ app/settings-*.toml
 
 # runtime output and environments
 app/logs/
+app/store/
+archive/
+humanboard-archive.tar.gz
 logs/
 .venv/
 __pycache__/

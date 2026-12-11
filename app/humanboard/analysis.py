@@ -1,11 +1,12 @@
-"""Analysis of positions: Toby for every position, Stockfish only for the AI coach tab (on request).
+"""Analysis of positions: Toby for every position and its "moves by rating" graph, Stockfish only for the AI coach.
 
 A new position goes into one queue. A Toby worker takes the job that matters most at that moment (JobQueue): its
 first block is published at once (arrows and their probabilities, drawn in a neutral colour), its deepened block brings
-the values, the marks and the practical chances (see docs/architecture.md, "Analyser").
+the values, the marks and the practical chances (see docs/architecture.md, "Analyser"). Then the position's graph is
+queued, and the AI coach writes its text (coach_loop), so every position of the tournament ends up with all three.
 
 Every position job carries (game key, ply, full FEN); it is dropped when that ply no longer has that FEN (the moves were
-corrected). A running analysis is never interrupted.
+corrected). A running analysis is never interrupted. On an archive server (--archive) nothing is computed.
 """
 import asyncio
 import collections
@@ -17,6 +18,7 @@ import time
 import chess
 
 from . import constants as C
+from .coach import stage as text_stage
 from .engines import Stockfish, Toby
 from .grading import (NEGATIVE, best_option, first_view, grade, main_move, set_after, shown_arrows, threat_board,
                       toby_summary, trap_move)
@@ -27,10 +29,11 @@ log = logging.getLogger("analysis")
 class JobQueue:
     """Toby's jobs. The order is decided when a worker takes one (rank(job), then the order of arrival), so whatever
     viewers look at that moment goes first:
-      0  a position someone has on the board (and a "moves by rating" graph someone asked for);
-      1  what is on screens anyway: the current position of every game (also the final one of a finished game);
+      0  a position someone has on the board (and a "moves by rating" graph someone waits for);
+      1  what is on screens anyway: the current position of every game of the current round and of every ongoing
+         game (also the final one of a finished game); then the graphs of these positions;
       2  the other positions of games someone has open, the moves after the viewed one first;
-      3  everything else (positions loaded at start-up or after a reconnect).
+      3  everything else (earlier rounds, positions loaded at start-up or after a reconnect); then their graphs.
     A position is queued once; queueing it again only keeps the "redo" request."""
 
     def __init__(self, rank):
@@ -66,7 +69,9 @@ class JobQueue:
 
     def sizes(self):
         n = collections.Counter(self.rank(j)[0] for _, j in self.jobs.values())
-        return {name: n[i] for i, name in enumerate(("view", "shown", "watched", "back"))}
+        out = {name: n[i] for i, name in enumerate(("view", "shown", "watched", "back"))}
+        out["graphs"] = sum(1 for _, j in self.jobs.values() if j.get("kind") == "curve")
+        return out
 
 
 class Analyser:
@@ -82,18 +87,45 @@ class Analyser:
         self.stats = collections.Counter()
         self.lat = collections.defaultdict(lambda: collections.deque(maxlen=2000))  # seconds, see status()
         self.curves = collections.OrderedDict()  # fen -> "moves by rating" graph
-        self.curve_jobs = {}  # fen -> future of a graph being computed
+        self.curve_jobs = {}  # fen -> future of a graph someone waits for
+        self.curve_wait = {}  # fen -> {(game key, ply)} positions that get the graph when it is computed
+        self.coach_inflight = {}  # (game key, ply, fen) -> future of a coach text being written
+        self.coach_tried = {}     # (game key, ply, fen) -> when writing its text last failed (coach_loop)
+        self.auto_running = set()  # coach texts written without being asked
         self.engines = []     # every Toby and Stockfish started, closed by stop()
         self.sf_free = asyncio.Queue()  # the Stockfish pool of the AI coach
         self.started = time.time()
+        self.archive = bool(cfg.get("archive"))  # an archive server computes nothing
+        self._cur = (0.0, 1)  # (when, current round): JobQueue asks for it for every job
 
     # ---- enqueue -------------------------------------------------------------------------
     async def position_added(self, g, ply, live=False):
         """Queue a position for Toby (live: it has just been played; only for the latency statistics)."""
         fen = g.fen_at(ply)
-        if fen is None or self.held.get(g.key) == ply or self._final(g, ply, fen) or self._game_over(fen):
+        if (self.archive or fen is None or self.held.get(g.key) == ply or self._final(g, ply, fen)
+                or self._game_over(fen)):
             return
         await self.q.put({"key": g.key, "ply": ply, "fen": fen, "t": time.time(), "live": live})
+
+    async def game_changed(self, g, live=False):
+        """Queue whatever game g still lacks: Toby for its positions (the current one first; live: it was just
+        played) and the graphs of positions that have Toby's answer."""
+        await self.position_added(g, g.ply, live=live)
+        for p in range(g.ply - 1, -1, -1):
+            await self.position_added(g, p)
+        for p in range(g.ply + 1):
+            await self.want_curve(g, p)
+
+    def current_round(self):
+        """The tournament's current round, looked up at most once a second (it is asked for every queued job)."""
+        now = time.time()
+        if now - self._cur[0] > 1:
+            self._cur = (now, self.t.current_round())
+        return self._cur[1]
+
+    def shown(self, g, ply):
+        """Is ply what screens show of game g: its current position, in the current round or still being played."""
+        return g.ply == ply and (g.result == "*" or g.round == self.current_round())
 
     @staticmethod
     def _final(g, ply, fen):
@@ -113,12 +145,15 @@ class Analyser:
 
     def _rank(self, job):
         if job.get("kind") == "curve":
-            return (0,)
+            if job["fen"] in self.curve_jobs:  # someone waits for it
+                return (0,)
+            g = self.t.games.get(job.get("key"))
+            return (1, 1) if g is not None and self.shown(g, job["ply"]) else (3, 1)
         k = (job["key"], job["ply"])
         if k in self.wanted or k in self.views.values():
             return (0,)
         g = self.t.games.get(job["key"])
-        if g is not None and g.ply == job["ply"]:
+        if g is not None and self.shown(g, job["ply"]):
             return (1,)
         viewed = [p for key, p in self.views.values() if key == job["key"]]
         if viewed:
@@ -239,6 +274,7 @@ class Analyser:
             if prev:
                 await self.publish("analysis", {"key": g.key, "ply": ply - 1, "fen": g.fen_at(ply - 1),
                                                 "stage": "toby", "data": prev})
+            await self.want_curve(g, ply)
             if self.on_done is not None:
                 self.on_done(g, ply)
 
@@ -267,52 +303,87 @@ class Analyser:
         grade(t, wtm, ply)
         return t if json.dumps([t["moves"], t.get("played")], sort_keys=True) != before else None
 
-    # ---- "moves by rating" (on request, kept for every viewer) ------------------------------------
-    async def by_rating(self, moves, fen):
+    # ---- "moves by rating" (every position, kept with its analysis) -------------------------------
+    def _put_curve(self, g, ply, fen, res):
+        if not res or g.fen_at(ply) != fen:
+            return
+        a = self._slot(g, ply, fen)
+        if a.get("curve") != res:
+            a["curve"] = res
+            g.aver += 1  # saved with the game (store.py)
+
+    async def want_curve(self, g, ply):
+        """Queue the graph of position ply of game g once it has Toby's final answer (JobQueue ranks it after the
+        analyses of the same kind of position). A graph of the same position elsewhere is copied."""
+        fen = g.fen_at(ply)
+        a = g.analysis.get(ply)
+        if self.archive or not a or a.get("curve") or not self._final(g, ply, fen):
+            return
+        if fen in self.curves:
+            self._put_curve(g, ply, fen, self.curves[fen])
+            return
+        self.curve_wait.setdefault(fen, set()).add((g.key, ply))
+        await self.q.put({"kind": "curve", "fen": fen, "moves": g.moves[:ply], "key": g.key, "ply": ply})
+
+    async def by_rating(self, moves, fen, where=None):
         """Move distribution of players rated 1000..2800 in the position after moves (Toby's `level ... dist`):
-        {grid, moves: [{uci, san, ps}]}, or None when too many graphs are being computed. Computed once per position:
-        viewers asking at the same time share the computation."""
+        {grid, moves: [{uci, san, ps}]}, or None when too many graphs are being waited for. Computed once per
+        position: viewers asking at the same time share the computation. where: (game key, ply) that keeps it."""
         if fen in self.curves:
             self.curves.move_to_end(fen)
-            return self.curves[fen]
+            res = self.curves[fen]
+            if where and where[0] in self.t.games:
+                self._put_curve(self.t.games[where[0]], where[1], fen, res)
+            return res
+        if where:
+            self.curve_wait.setdefault(fen, set()).add(tuple(where))
         fut = self.curve_jobs.get(fen)
         if fut is None:
             if len(self.curve_jobs) >= C.VIEWER_MAX:
                 return None
             fut = self.curve_jobs[fen] = asyncio.get_running_loop().create_future()
-            await self.q.put({"kind": "curve", "fen": fen, "moves": moves, "fut": fut})
+            # a queued job of the same position (want_curve) now ranks first; else a new one
+            await self.q.put({"kind": "curve", "fen": fen, "moves": moves,
+                              **({"key": where[0], "ply": where[1]} if where else {})})
         try:
             return await asyncio.shield(fut)
         finally:
-            if fut.done():
+            if fut.done() and self.curve_jobs.get(fen) is fut:
                 self.curve_jobs.pop(fen, None)
 
     async def _curve(self, toby, job):
-        res = None
-        try:
-            dists = await toby.curve(job["moves"], C.CURVE_GRID)
-            # lines: every move that is in the top 3 at some rating (at most 6), probabilities at each rating
-            keep = []
-            for d in dists:
-                for m in d[:3]:
-                    if m["uci"] not in keep and m["p"] >= 0.03:
-                        keep.append(m["uci"])
-            keep = sorted(keep, key=lambda u: -max(next((m["p"] for m in d if m["uci"] == u), 0) for d in dists))[:6]
-            san = {m["uci"]: m["san"] for d in dists for m in d}
-            res = {"grid": C.CURVE_GRID,
-                   "moves": [{"uci": u, "san": san[u],
-                              "ps": [round(next((m["p"] for m in d if m["uci"] == u), 0.0), 4) for d in dists]}
-                             for u in keep]}
-            self.curves[job["fen"]] = res
-            while len(self.curves) > C.CURVES_KEPT:
-                self.curves.popitem(last=False)
-            self.stats["curves"] += 1
-        except Exception:
-            log.exception("by-rating curve failed")
-            self.stats["curve_errors"] += 1
-        self.curve_jobs.pop(job["fen"], None)
-        if not job["fut"].done():
-            job["fut"].set_result(res)
+        fen = job["fen"]
+        res = self.curves.get(fen)  # computed meanwhile by another job of the same position
+        if res is None:
+            try:
+                dists = await toby.curve(job["moves"], C.CURVE_GRID)
+                # lines: every move that is in the top 3 at some rating (at most 6), probabilities at each rating
+                keep = []
+                for d in dists:
+                    for m in d[:3]:
+                        if m["uci"] not in keep and m["p"] >= 0.03:
+                            keep.append(m["uci"])
+                keep = sorted(keep, key=lambda u: -max(next((m["p"] for m in d if m["uci"] == u), 0)
+                                                       for d in dists))[:6]
+                san = {m["uci"]: m["san"] for d in dists for m in d}
+                res = {"grid": C.CURVE_GRID,
+                       "moves": [{"uci": u, "san": san[u],
+                                  "ps": [round(next((m["p"] for m in d if m["uci"] == u), 0.0), 4) for d in dists]}
+                                 for u in keep]}
+                self.curves[fen] = res
+                while len(self.curves) > C.CURVES_KEPT:
+                    self.curves.popitem(last=False)
+                self.stats["curves"] += 1
+            except Exception:
+                log.exception("by-rating curve failed")
+                self.stats["curve_errors"] += 1
+        for key, ply in self.curve_wait.pop(fen, ()):
+            g = self.t.games.get(key)
+            if g is not None:
+                self._put_curve(g, ply, fen, res)
+        fut = self.curve_jobs.pop(fen, None)
+        if fut is not None and not fut.done():
+            fut.set_result(res)
 
     # ---- the AI coach's data (on request) -------------------------------------------------------
     async def ready(self, g, ply, fen, timeout=C.COACH_WAIT_S):
@@ -379,7 +450,7 @@ class Analyser:
         trap = trap_move(t)
         if trap:
             todo["trap"] = self._search(fen, root=trap["uci"])
-        curve = asyncio.ensure_future(self._coach_curve(g.moves[:ply], fen))
+        curve = asyncio.ensure_future(self._coach_curve(g, ply, fen))
         t0 = time.time()
         res = dict(zip(todo, await asyncio.gather(*todo.values())))
         now = res.get("now")
@@ -400,15 +471,128 @@ class Analyser:
         res["curve"] = await curve
         if g.fen_at(ply) == fen:
             self._slot(g, ply, fen)["ai"] = res
+            g.aver += 1  # saved with the game
         return res
 
-    async def _coach_curve(self, moves, fen):
+    async def _coach_curve(self, g, ply, fen):
         """The position's "moves by rating" graph for the coach, or None if it does not come in time."""
+        a = g.analysis.get(ply)
+        if a and a.get("fen") == fen and a.get("curve"):
+            return a["curve"]
         try:
-            return await asyncio.wait_for(asyncio.shield(asyncio.ensure_future(self.by_rating(moves, fen))),
-                                          C.COACH_CURVE_WAIT_S)
+            return await asyncio.wait_for(asyncio.shield(asyncio.ensure_future(
+                self.by_rating(g.moves[:ply], fen, (g.key, ply)))), C.COACH_CURVE_WAIT_S)
         except Exception:
             return None
+
+    def coach_text(self, g, ply, fen):
+        """The future of position ply's coach text (every language: {lang: entry}, None when the AI coach is not
+        available, "notready" when Toby's answer did not come in time), started once per position. The texts are kept
+        in the position's analysis and sent to everyone watching the game."""
+        k = (g.key, ply, fen)
+        if k in self.coach_inflight:
+            return self.coach_inflight[k]
+
+        async def write():
+            t0 = time.time()
+            if not await self.ready(g, ply, fen):
+                return "notready"
+            ai = await self.coach_searches(g, ply)
+            a = g.analysis.get(ply)
+            if a is None or a.get("fen") != fen:
+                return "notready"
+            out = await self.coach.write(g, ply, a, ai)
+            if out is None:
+                return None
+            self.lat["coach"].append((time.time(), time.time() - t0))
+            for lg, res in out.items():
+                a[text_stage(lg)] = res
+                if g.fen_at(ply) == fen:
+                    await self.publish("analysis", {"key": g.key, "ply": ply, "fen": fen, "stage": text_stage(lg),
+                                                    "data": res})
+            return out
+        fut = self.coach_inflight[k] = asyncio.ensure_future(write())
+        fut.add_done_callback(lambda _f: self.coach_inflight.pop(k, None))
+        return fut
+
+    # ---- AI coach texts for every position (Mario 11. 12. 2026) ------------------------------------------
+    def _text_state(self, g, p, now, need_curve):
+        """"done" (has its text, or can have none), "todo" (can be written now) or "wait" (its turn, but its analysis
+        is missing or it failed a moment ago); plus what to queue again: "toby", "curve" or None."""
+        fen = g.fen_at(p)
+        a = g.analysis.get(p)
+        if a and a.get("fen") == fen and a.get("coach"):
+            return "done", None
+        k = (g.key, p, fen)
+        if k in self.coach_inflight or self.coach_tried.get(k, 0) > now - C.COACH_RETRY_S:
+            return "wait", None
+        for q in (p, p - 1):
+            if q >= 0 and not self._final(g, q, g.fen_at(q)):
+                if q == p and self._game_over(fen):
+                    return "done", None  # mate or stalemate: no analysis, no text
+                return "wait", ("toby", q)
+        if need_curve and not a.get("curve"):
+            return "wait", ("curve", p)
+        return "todo", None
+
+    def coach_todo(self):
+        """Positions whose text can be written now, in order: the current positions of ongoing games, then for every
+        game the first position without a text (texts read the earlier ones, so a game goes in move order), the
+        current round first, then the others by round. Also positions to queue again (an analysis or a graph lost to
+        an error would hold up the rest of its game)."""
+        now, cur = time.time(), self.current_round()
+        first, rest, again = [], [], []
+        for g in self.t.games.values():
+            live = g.result == "*"
+            if live:
+                st, why = self._text_state(g, g.ply, now, need_curve=False)
+                if st == "todo":
+                    first.append((g, g.ply))
+            for p in range(g.ply + 1):
+                if live and p == g.ply:
+                    break
+                st, why = self._text_state(g, p, now, need_curve=True)
+                if st == "done":
+                    continue
+                if st == "todo":
+                    rest.append(((g.round != cur, g.round, g.group, g.board), g, p))
+                elif why:
+                    again.append((g, *why))
+                break
+        rest.sort(key=lambda x: x[0])
+        return first + [(g, p) for _, g, p in rest], again
+
+    async def _auto_text(self, g, p, fen):
+        try:
+            out = await self.coach_text(g, p, fen)
+        except Exception:
+            log.exception("coach text %s ply %d failed", g.key, p)
+            out = None
+        if out is None or out == "notready":
+            self.coach_tried[(g.key, p, fen)] = time.time()
+
+    async def coach_loop(self):
+        """Writes the texts nobody asked for yet (coach_todo), at most COACH_AUTO_PARALLEL at a time, while the AI
+        coach is available (its daily limit)."""
+        while True:
+            await asyncio.sleep(C.COACH_AUTO_S)
+            try:
+                if self.coach is None or not self.coach.available():
+                    continue
+                todo, again = self.coach_todo()
+                for g, kind, p in again:
+                    if kind == "toby":
+                        await self.position_added(g, p)
+                    else:
+                        await self.want_curve(g, p)
+                free = C.COACH_AUTO_PARALLEL - len(self.auto_running)
+                for g, p in todo[:max(0, free)]:
+                    t = asyncio.create_task(self._auto_text(g, p, g.fen_at(p)))
+                    self.auto_running.add(t)
+                    t.add_done_callback(self.auto_running.discard)
+                    self.stats["coach_auto"] += 1
+            except Exception:
+                log.exception("coach loop")
 
     # ---- status, start, stop --------------------------------------------------------------------
     def status(self):
@@ -437,11 +621,15 @@ class Analyser:
             self.sf_free.put_nowait(sf)
 
     def start(self):
+        if self.archive:  # an archive server only shows what was saved
+            return []
         d = self.cfg["_derived"]
         self.start_stockfish()
         tasks = [asyncio.create_task(self.toby_worker(i)) for i in range(d["toby_processes"])]
         if not self.cfg["demo"]["enabled"]:  # a replayed game's analysis is the one computed in advance
             tasks.append(asyncio.create_task(self.reclock_loop()))
+            if self.coach is not None:
+                tasks.append(asyncio.create_task(self.coach_loop()))
         return tasks
 
     async def stop(self, tasks):

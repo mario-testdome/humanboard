@@ -32,7 +32,7 @@ def test_parse_tc(tc, expected):
 def test_upsert_new_game_then_moves_then_correction():
     t = tournament()
     g, frm, changed = t.upsert(0, {"group": "A"}, pgn(["e2e4", "e7e5", "g1f3"]))
-    assert g.key == "A-3" and g.ply == 3 and changed and frm == 0
+    assert g.key == "A-1-3" and g.ply == 3 and changed and frm == 0
     g.analysis = {p: {"fen": g.fens[p], "toby": {}} for p in range(4)}
     g, frm, changed = t.upsert(0, {"group": "A"}, pgn(["e2e4", "e7e5", "g1f3", "b8c6"]))
     assert g.ply == 4 and frm == 3 and g.move_at is not None  # a live move starts the clock
@@ -46,7 +46,7 @@ def test_upsert_without_board_number_keys_by_lichess_id():
     t = tournament()
     g1, _, _ = t.upsert(0, {"group": "B"}, pgn(["e2e4"], board="1", gid="game0001"))
     g2, _, _ = t.upsert(0, {"group": "B"}, pgn(["d2d4"], board="1", gid="game0002"))
-    assert g1.key == "B-game0001" and g2.key == "B-game0002"
+    assert g1.key == "B-1-game0001" and g2.key == "B-1-game0002"
 
 
 def test_rating_change_drops_human_analysis():
@@ -80,12 +80,12 @@ def test_hub_sends_each_client_only_what_it_shows():
     hub = Hub(t)
     lst, game, other = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
     hub.clients[lst] = Hub.parse_sub({"rows": ["A"]})
-    hub.clients[game] = Hub.parse_sub({"rows": [], "game": "A-1"})
+    hub.clients[game] = Hub.parse_sub({"rows": [], "game": "A-1-1"})
     hub.clients[other] = Hub.parse_sub({"rows": ["B"]})
 
     async def run():
-        await hub.publish("game", {"key": "A-1", "moves": [], "fens": [], "from": 1})
-        cur = {"key": "A-1", "ply": 1, "fen": ga.fens[1], "stage": "toby", "data": {"wdl": [0.4, 0.3, 0.3], "moves": []}}
+        await hub.publish("game", {"key": "A-1-1", "moves": [], "fens": [], "from": 1})
+        cur = {"key": "A-1-1", "ply": 1, "fen": ga.fens[1], "stage": "toby", "data": {"wdl": [0.4, 0.3, 0.3], "moves": []}}
         await hub.publish("analysis", dict(cur, data={"moves": [], "final": False}))  # arrows only: not for the list
         await hub.publish("analysis", cur)
         await hub.publish("analysis", dict(cur, ply=0, fen=ga.fens[0]))  # an earlier position
@@ -103,6 +103,6 @@ def test_hub_row_has_no_moves():
     hub = Hub(t)
     q = asyncio.Queue()
     hub.clients[q] = Hub.parse_sub({"rows": ["*"]})
-    asyncio.run(hub.publish("game", {"key": "A-1", "moves": [{"uci": "e2e4"}], "fens": ["x"], "from": 0, "ply": 1}))
+    asyncio.run(hub.publish("game", {"key": "A-1-1", "moves": [{"uci": "e2e4"}], "fens": ["x"], "from": 0, "ply": 1}))
     data = json.loads(q.get_nowait().decode().split("data: ")[1])
-    assert data == {"key": "A-1", "ply": 1}
+    assert data == {"key": "A-1-1", "ply": 1}

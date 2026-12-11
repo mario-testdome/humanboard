@@ -112,7 +112,7 @@ Plain-language texts about the positions, written by an AI model. A text is writ
 | `enabled` | `"on"` or `"off"`. |
 | `service` | The model's API address. OpenAI: `https://api.openai.com/v1/chat/completions`. Azure OpenAI: your endpoint followed by `/openai/v1/responses` (the wizard adds that part). |
 | `model` | Model name; on Azure, the deployment name. |
-| `daily_limit_usd` | Most it may spend per day, in US dollars. Past the limit, or when the model does not answer, viewers see "AI not available right now". |
+| `daily_limit_usd` | Most it may spend per day, in US dollars. Texts are written for every position by themselves, about $0.0075 each: a round of 40 classical games costs about $24, so allow about $60 on a day with two rounds. Past the limit, or when the model does not answer, viewers see "AI not available right now". |
 | `audience` | Who watches. The AI coach writes for them. |
 
 **The API key** is not in this file. It is in `app/secrets.env`, which only the program can read. The wizard

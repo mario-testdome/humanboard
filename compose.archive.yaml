@@ -1,0 +1,29 @@
+# An archive server: a finished tournament with all its analysis, shown for weeks or months on a small server that
+# computes nothing (no Lichess, no Toby, no Stockfish, no AI). See docs/install.md, "Archive".
+# Easiest:  on the tournament server  sudo bash deploy/export-archive.sh   (makes humanboard-archive.tar.gz), copy that
+#           file into this folder on the small server, then  sudo bash deploy/docker-server.sh archive [address] [website]
+# By hand:  archive/humanboard.sqlite and app/settings.toml from the tarball, a .env file with DOMAIN (or :80), then
+#           docker compose -f compose.archive.yaml up -d --build
+services:
+  app:
+    build: {context: ., target: tournament}
+    image: humanboard:tournament
+    restart: unless-stopped
+    command: ["python", "-m", "humanboard", "--config", "/app/settings.toml", "--host", "0.0.0.0", "--port", "8080",
+              "--archive"]
+    volumes:
+      - ./app/settings.toml:/app/settings.toml:ro
+      - ./archive:/app/store:ro
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?put DOMAIN=your.address (or :80) in the .env file}
+      EMBEDDED_IN: ${EMBEDDED_IN:-}
+    volumes:
+      - ./deploy/Caddyfile.docker:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [app]
+volumes:
+  caddy_data:

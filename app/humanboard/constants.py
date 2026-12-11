@@ -26,7 +26,7 @@ RECLOCK_CHECK_S = 30
 RECLOCK_MIN_S = 120
 RECLOCK_SHARE = 0.10
 # a recalculation that moves the chances (W, D or L) by at least this much drops the position's AI coach texts; they
-# are written again on request (Mario 10. 12.: the same 5 points as the smallest mark, ?!)
+# are written again (Mario 10. 12.: the same 5 points as the smallest mark, ?!)
 TEXT_STALE = 0.05
 
 # ---- marks and arrows (grading.py) -----------------------------------------------------------------------------
@@ -41,9 +41,10 @@ ARROW_MIN_P = 0.02
 MINEFIELD_GLOW = 0.25   # a red glow round the board when this much probability is on ? and ?? moves
 MAX_MOVES_SENT = 8      # Toby's moves sent per position
 
-# "moves by rating" graph: the ratings asked from Toby
+# "moves by rating" graph: the ratings asked from Toby. Every position gets one (Mario 11. 12. 2026), kept with the
+# position's analysis: the current position of a game right after its analysis, the others after all analyses
 CURVE_GRID = list(range(1000, 2801, 200))
-CURVES_KEPT = 2000      # graphs kept in memory (each position's is computed once, for every viewer)
+CURVES_KEPT = 2000      # graphs also kept in memory by position (the same opening position in many games)
 VIEWER_MAX = 12         # graphs being computed at once; beyond that a request is answered "busy"
 
 # ---- Stockfish: only for the AI coach tab -----------------------------------------------------------------------
@@ -66,6 +67,15 @@ LLM_EFFORT = "low"
 LLM_PRICES = {"gpt-6.2-sol": (2.0, 10.0), "gpt-6-sol": (2.0, 10.0), "gpt-6-luna": (0.10, 0.50)}
 COACH_PER_HOUR = 120    # AI texts one viewer's address may have written per hour
 COACH_WAIT_S = 25       # how long a request for a text waits for Toby's analysis of the position
+# Every position gets its text without being asked (Mario 11. 12. 2026), as soon as Toby's answers for it and the
+# position before are there: the current positions of ongoing games first, then the rest, each game in move order
+# (a text reads the earlier ones). AUTO_PARALLEL texts at a time; a failed one is tried again after RETRY_S.
+COACH_AUTO_S = 2
+COACH_AUTO_PARALLEL = 4
+COACH_RETRY_S = 600
+
+# ---- saved games (store.py) -------------------------------------------------------------------------------------
+SAVE_S = 10             # changed games are written this often (and when the program stops)
 
 # ---- Lichess --------------------------------------------------------------------------------------------------------
 LICHESS = "https://lichess.org"

@@ -1,13 +1,16 @@
-"""Lichess broadcast ingest: follow the ongoing round of each configured broadcast via its PGN stream.
+"""Lichess broadcast ingest: every round of each configured broadcast, the ongoing one via its PGN stream.
 
 Terms (as on Lichess): a broadcast is one tournament's page on Lichess (its API calls this object "tour"); it has
-rounds, and each round has games. Per broadcast: read the broadcast (its rounds), pick the ongoing round (else the
-latest started one, else the first), stream /api/stream/broadcast/round/{round id}.pgn. The stream sends every game
-first and then the full PGN of a game whenever it changes. On a dropped stream we reconnect, which reloads
-everything. The broadcast is read again every minute to notice when the next round starts.
+rounds, and each round has games. Per broadcast: read the broadcast (its rounds, numbered from 1 in their order there),
+pick the ongoing round (else the latest started one, else the first) and stream
+/api/stream/broadcast/round/{round id}.pgn. The stream sends every game first and then the full PGN of a game whenever
+it changes. On a dropped stream we reconnect, which reloads everything. The other rounds that have started are read
+once (/api/broadcast/round/{round id}.pgn), and a round once more when the stream leaves it. The broadcast is read again
+every minute to notice when the next round starts.
 """
 import asyncio
 import logging
+import re
 import time
 
 import aiohttp
@@ -23,6 +26,8 @@ class BroadcastFollower:
         self.t, self.analyser, self.publish, self.session = tournament, analyser, publish, session
         self.base = C.LICHESS
         self.round_id = None
+        self.round_n = {}     # round id -> number (from 1, the order on Lichess)
+        self.loaded = set()   # ids of rounds other than the streamed one, read since the start
         self.info = {"idx": idx, "name": None, "round": None, "roundId": None, "status": "starting",
                      "group": bcfg.get("group"), "groups": list((bcfg.get("groups") or {}).keys())}
         tournament.broadcasts[idx] = self.info
@@ -55,10 +60,45 @@ class BroadcastFollower:
         if chosen is None:
             started = [r for r in rounds if r.get("finished") or (r.get("startsAt") or 0) <= now_ms]
             chosen = started[-1] if started else (rounds[0] if rounds else None)
+        listed = []
+        for n, r in enumerate(rounds, 1):
+            self.round_n[r["id"]] = n
+            st = ("live" if r.get("ongoing") else "finished" if r.get("finished") else
+                  "started" if (r.get("startsAt") or 0) and r["startsAt"] <= now_ms else "upcoming")
+            if r is not chosen and st == "live":
+                st = "started"  # an earlier round left marked ongoing
+            listed.append({"n": n, "id": r["id"], "name": r.get("name"), "status": st, "startsAt": r.get("startsAt")})
+        if listed != self.t.rounds.get(self.idx):
+            self.t.rounds[self.idx] = listed
+            await self.publish("rounds", self.t.rounds_info())
         if chosen is None:
             return None, None, None
         status = "live" if chosen.get("ongoing") else ("finished" if chosen.get("finished") else "upcoming")
         return chosen["id"], chosen.get("name"), status
+
+    async def load_rounds(self):
+        """Read every round that has started, except the streamed one, once (its games and their analysis then
+        stay; the saved games make this cheap after a restart)."""
+        for r in self.t.rounds.get(self.idx, []):
+            if r["id"] == self.round_id or r["id"] in self.loaded or r["status"] == "upcoming":
+                continue
+            try:
+                async with self.session.get(f"{self.base}/api/broadcast/round/{r['id']}.pgn") as resp:
+                    if resp.status == 429:
+                        log.warning("429 from Lichess; reading the other rounds later")
+                        return
+                    resp.raise_for_status()
+                    text = await resp.text()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # tried again in a minute (_watch_round); the live round goes on meanwhile
+                log.warning("broadcast %d: round %s cannot be read now: %s", self.idx, r["name"] or r["n"], e)
+                continue
+            games = split_games(text)
+            for p in games:
+                await self._apply(p, True, r["id"])
+            self.loaded.add(r["id"])
+            log.info("broadcast %d: round %s read (%d games)", self.idx, r["name"] or r["n"], len(games))
 
     async def run(self):
         backoff = 2
@@ -72,11 +112,13 @@ class BroadcastFollower:
                     continue
                 if rid != self.round_id:
                     log.info("broadcast %d: following round %s (%s)", self.idx, rname, rid)
-                    self.t.remove_broadcast(self.idx)
+                    if self.round_id is not None:
+                        self.loaded.discard(self.round_id)  # the round just left: read once more, as it ended
                     self.round_id = rid
-                    await self.publish("snapshot", self.t.overview())
+                    self.loaded.discard(rid)
                 self.info.update(round=rname, roundId=rid, status=status or "live")
                 await self.publish("broadcast", self.info)
+                await self.load_rounds()
                 await self.stream(rid)
                 backoff = 2
             except asyncio.CancelledError:
@@ -105,6 +147,7 @@ class BroadcastFollower:
         """Stream one round until it ends, the connection drops, or a different round becomes current."""
         url = f"{self.base}/api/stream/broadcast/round/{rid}.pgn"
         checker = asyncio.create_task(self._watch_round(rid))
+        read = None
         try:
             timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=None)
             async with self.session.get(url, timeout=timeout) as r:
@@ -135,31 +178,35 @@ class BroadcastFollower:
                         parts = buf.split("\n\n\n")
                         buf = parts.pop()
                         for p in parts:
-                            await self._apply(p, initial)
+                            await self._apply(p, initial, rid)
                     else:
                         read.cancel()
                         # idle: a complete game may sit in the buffer without the trailing separator
                         if buf.strip().endswith(("1-0", "0-1", "1/2-1/2", "*")):
-                            await self._apply(buf, initial)
+                            await self._apply(buf, initial, rid)
                             buf = ""
                         if initial and time.time() - t_open > 3:
                             initial = False
                             log.info("broadcast %d: initial load done (%d games)", self.idx,
-                                     sum(1 for g in self.t.games.values() if g.bidx == self.idx))
+                                     sum(1 for g in self.t.games.values() if g.bidx == self.idx and g.round_id == rid))
                             await self.sync_think_times(rid)
         finally:
             checker.cancel()
+            if read is not None:
+                read.cancel()
+                # a read that ended with the connection: its error is the dropped stream itself
+                read.add_done_callback(lambda f: f.cancelled() or f.exception())
 
     async def _flush(self, buf, initial):
         if buf.strip():
-            await self._apply(buf, initial)
+            await self._apply(buf, initial, self.round_id)
 
-    async def _apply(self, text, initial):
+    async def _apply(self, text, initial, rid):
         text = text.strip()
         if not text:
             return
         try:
-            res = self.t.upsert(self.idx, self.bcfg, text)
+            res = self.t.upsert(self.idx, self.bcfg, text, self.round_n.get(rid, 1), rid)
         except Exception:
             log.exception("bad PGN game")
             return
@@ -167,12 +214,13 @@ class BroadcastFollower:
             return
         g, frm, changed = res
         if not changed:
+            # unchanged (e.g. saved before a restart): queue only what it still lacks
+            if initial:
+                await self.analyser.game_changed(g)
             return
         await self.publish("game", game_event(g, frm))
         # the current position of an ongoing game is a live job; earlier positions without analysis are queued too
-        await self.analyser.position_added(g, g.ply, live=g.result == "*")
-        for p in range(g.ply - 1, -1, -1):
-            await self.analyser.position_added(g, p)
+        await self.analyser.game_changed(g, live=g.result == "*" and not initial)
 
     async def _watch_round(self, rid):
         """Completes when the broadcast's current round is no longer rid."""
@@ -188,6 +236,7 @@ class BroadcastFollower:
                 await self.publish("broadcast", self.info)
             if new_rid and new_rid != rid:
                 return
+            await self.load_rounds()  # rounds that could not be read before
             await self.sync_think_times(rid)
 
     async def sync_think_times(self, rid):
@@ -201,7 +250,7 @@ class BroadcastFollower:
             log.debug("broadcast %d: round JSON failed: %s", self.idx, e)
             return
         now = time.time()
-        by_id = {g.lichess_id: g for g in self.t.games.values() if g.bidx == self.idx}
+        by_id = {g.lichess_id: g for g in self.t.games.values() if g.bidx == self.idx and g.round_id == rid}
         for jg in data.get("games", []):
             g = by_id.get(jg.get("id"))
             tt = jg.get("thinkTime")
@@ -213,6 +262,11 @@ class BroadcastFollower:
             if g.move_at is None or abs(g.move_at - at) > 15:
                 g.move_at = at
                 await self.publish("game", game_event(g, len(g.moves)))
+
+
+def split_games(text):
+    """A PGN file of several games -> the text of each (a game starts with a tag line after an empty line)."""
+    return [p.strip() for p in re.split(r"\n\s*\n(?=\[)", text.strip()) if p.strip()]
 
 
 def game_event(g, frm):

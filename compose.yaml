@@ -3,7 +3,8 @@
 # By hand:  app/settings.toml (bash setup.sh);  app/secrets.env (may be empty);  a .env file here
 #           with DOMAIN=live.example.org (or :80 for plain HTTP at the IP address) and, if the page is embedded,
 #           EMBEDDED_IN=https://example.org;  then  docker compose up -d --build
-# Toby 2 is downloaded on the first start into the volume "toby" (checked against its manifest).
+# Toby 2 is downloaded on the first start into the volume "toby" (checked against its manifest). The games and their
+# analysis are saved in the volume "store"; deploy/export-archive.sh copies them for an archive server.
 services:
   toby:
     build: {context: ., target: tournament}
@@ -22,6 +23,7 @@ services:
     volumes:
       - toby:/opt/toby:ro
       - ./app/settings.toml:/app/settings.toml:ro
+      - store:/app/store  # the saved games (store.py): kept across restarts and rebuilds
     # the API key as an environment variable (the file itself is readable only by its owner)
     env_file: [./app/secrets.env]
   caddy:
@@ -37,4 +39,5 @@ services:
     depends_on: [app]
 volumes:
   toby:
+  store:
   caddy_data:

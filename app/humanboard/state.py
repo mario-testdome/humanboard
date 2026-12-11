@@ -39,9 +39,21 @@ def parse_tc(tc: str, default):
     return default["base"], default["increment"]
 
 
+def game_key(group, rnd, board):
+    """A game's key: group-round-board, e.g. "A-3-7" (board may be a Lichess game id when the PGN has no board)."""
+    return f"{group}-{rnd}-{board}"
+
+
+# a position's analysis keeps what only the server needs (the AI coach's Stockfish lines "ai", the "moves by rating"
+# graph "curve", sent on request): left out of the game sent to viewers
+PRIVATE = ("ai", "curve")
+
+
 class Game:
-    def __init__(self, key, group, board, lichess_id):
+    def __init__(self, key, group, board, lichess_id, rnd=1, round_id=None):
         self.key, self.group, self.board, self.lichess_id = key, group, board, lichess_id
+        self.round, self.round_id = rnd, round_id
+        self.bidx = None     # index of the broadcast it comes from
         self.white = {}
         self.black = {}
         self.result = "*"
@@ -83,7 +95,7 @@ class Game:
     def meta(self):
         w, b = self.clocks_before(self.ply)
         return {
-            "key": self.key, "group": self.group, "board": self.board, "lichessId": self.lichess_id,
+            "key": self.key, "group": self.group, "round": self.round, "board": self.board, "lichessId": self.lichess_id,
             "white": self.white, "black": self.black, "result": self.result, "ply": self.ply,
             "fen": self.fens[-1], "lastMove": self.moves[-1] if self.moves else None,
             "clock": [w, b], "tc": [self.base, self.inc], "rev": self.rev, "moveAt": self.move_at, "url": self.url,
@@ -102,11 +114,35 @@ class Game:
         return d
 
     def full(self):
+        """The whole game for a viewer: meta, moves, FENs and the analysis without its PRIVATE parts."""
         d = self.meta()
         d["moves"] = [{"uci": u, "san": s, "clk": c} for u, s, c in zip(self.moves, self.sans, self.clocks)]
         d["fens"] = self.fens
-        d["analysis"] = {str(p): a for p, a in self.analysis.items()}
+        d["analysis"] = {str(p): {k: v for k, v in a.items() if k not in PRIVATE} for p, a in self.analysis.items()}
         return d
+
+    def version(self):
+        """Changes whenever the game or its analysis changes (the saved copy and the cached JSON follow it)."""
+        return (self.lichess_id, self.rev, self.aver)
+
+    def to_store(self):
+        """Everything needed to rebuild the game after a restart (store.py)."""
+        return {"key": self.key, "group": self.group, "round": self.round, "roundId": self.round_id,
+                "board": self.board, "lichessId": self.lichess_id, "bidx": self.bidx, "url": self.url,
+                "white": self.white, "black": self.black, "result": self.result, "tc": [self.base, self.inc],
+                "moves": self.moves, "sans": self.sans, "clocks": self.clocks, "fens": self.fens,
+                "analysis": {str(p): a for p, a in self.analysis.items()}}
+
+    @classmethod
+    def from_store(cls, d):
+        g = cls(d["key"], d["group"], d["board"], d["lichessId"], d.get("round") or 1, d.get("roundId"))
+        g.bidx, g.url = d.get("bidx"), d.get("url")
+        g.white, g.black, g.result = d.get("white") or {}, d.get("black") or {}, d.get("result", "*")
+        g.base, g.inc = d.get("tc") or (5400, 30)
+        g.moves, g.sans, g.clocks = d["moves"], d["sans"], d["clocks"]
+        g.fens = d["fens"]
+        g.analysis = {int(p): a for p, a in (d.get("analysis") or {}).items()}
+        return g
 
 
 def parse_pgn_game(text):
@@ -130,15 +166,54 @@ def parse_pgn_game(text):
 
 
 class Tournament:
-    """All games, keyed "A-7" (group-board)."""
+    """All games of every round, keyed "A-3-7" (group-round-board)."""
 
     def __init__(self, cfg):
         self.cfg = cfg
         self.games = {}
         self.broadcasts = {}  # broadcast index -> {"name": broadcast name, "round": name, "roundId": id, "status": ...}
+        self.rounds = {}      # broadcast index -> [{"n", "id", "name", "status", "startsAt"}] (ingest.py)
 
-    def upsert(self, bidx, bcfg, pgn_text):
-        """Apply one game PGN from a broadcast. Returns (game, first_new_ply, changed) or None."""
+    # ---- rounds ------------------------------------------------------------------------------------------------
+    def round_list(self):
+        """The rounds of all broadcasts merged by number (one broadcast per group has the same rounds):
+        [{n, name, status, startsAt}], status "live" if live anywhere, "finished" if finished everywhere, else
+        "upcoming" or "started"; a round with games but no broadcast info (saved, demo) is live while one of its
+        games is ongoing, else finished."""
+        by_n = {}
+        for rs in self.rounds.values():
+            for r in rs:
+                by_n.setdefault(r["n"], []).append(r)
+        ongoing = {g.round for g in self.games.values() if g.result == "*"}
+        out = []
+        for n in sorted(set(by_n) | {g.round for g in self.games.values()}):
+            rs = by_n.get(n, [])
+            sts = {r["status"] for r in rs}
+            st = ("live" if "live" in sts else "finished" if sts == {"finished"} else
+                  "upcoming" if sts == {"upcoming"} else "started" if sts else
+                  "live" if n in ongoing else "finished")
+            name = next((r["name"] for r in rs if r.get("name")), None) or f"Round {n}"
+            out.append({"n": n, "name": name, "status": st, "startsAt": min((r.get("startsAt") or 0 for r in rs),
+                                                                            default=0) or None})
+        return out
+
+    def current_round(self):
+        """The round viewers see first: the latest live one, else the latest with games, else the first."""
+        rl = self.round_list()
+        live = [r["n"] for r in rl if r["status"] == "live"]
+        if live:
+            return max(live)
+        have = {g.round for g in self.games.values()}
+        started = [r["n"] for r in rl if r["n"] in have or r["status"] in ("finished", "started")]
+        return max(started) if started else (rl[0]["n"] if rl else 1)
+
+    def rounds_info(self):
+        return {"rounds": self.round_list(), "current": self.current_round()}
+
+    # ---- games -------------------------------------------------------------------------------------------------
+    def upsert(self, bidx, bcfg, pgn_text, rnd=1, round_id=None):
+        """Apply one game PGN of round rnd (number, from 1) from a broadcast. Returns (game, first_new_ply, changed)
+        or None."""
         parsed = parse_pgn_game(pgn_text)
         if parsed is None:
             return None
@@ -156,15 +231,21 @@ class Tournament:
                     break
         group = group or "X"
         # no board number in the PGN: key by the Lichess game id, which stays the same on every reload
-        key = f"{group}-{board_no}" if board_no is not None else f"{group}-{gid}"
+        key = game_key(group, rnd, board_no if board_no is not None else gid)
         if board_no is None:
-            board_no = 1 + sum(1 for g in self.games.values() if g.group == group and g.lichess_id != gid)
+            board_no = 1 + sum(1 for g in self.games.values()
+                               if g.group == group and g.round == rnd and g.lichess_id != gid)
         g = self.games.get(key)
+        # two games on one board (a replaced game left in the round, as in some Lichess rounds): an empty one does
+        # not push out one with moves
+        if g is not None and g.lichess_id != gid and not moves and g.moves:
+            return None
         fresh = g is None or g.lichess_id != gid
         if fresh:
-            g = Game(key, group, board_no, gid)
-            g.bidx = bidx
+            g = Game(key, group, board_no, gid, rnd, round_id)
             self.games[key] = g
+        g.bidx = bidx
+        g.round_id = round_id or g.round_id
         changed = False
         wr, br = _int(h.get("WhiteElo")), _int(h.get("BlackElo"))
         we, be = effective_ratings(wr, br, self.cfg["rating"], group)
@@ -213,13 +294,16 @@ class Tournament:
             g.rev += 1
         return g, frm, changed or ratings_changed
 
-    def remove_broadcast(self, bidx):
-        for key in [k for k, g in self.games.items() if getattr(g, "bidx", None) == bidx]:
-            del self.games[key]
+    def round_games(self, rnd):
+        """Overview rows of one round's games."""
+        games = sorted((g for g in self.games.values() if g.round == rnd), key=lambda g: (g.group, g.board))
+        return [g.summary() for g in games]
 
     def overview(self):
-        games = sorted(self.games.values(), key=lambda g: (g.group, g.board))
+        """What a viewer gets on connecting: the rounds and the games of the current round (others: /api/round/n)."""
         ev = self.cfg["event"]
-        return {"serverTime": time.time(), "games": [g.summary() for g in games], "broadcasts": list(self.broadcasts.values()),
+        info = self.rounds_info()
+        return {"serverTime": time.time(), **info, "games": self.round_games(info["current"]),
+                "broadcasts": list(self.broadcasts.values()),
                 "cfg": {"groupLabel": ev["group_label"], "sourceUrl": ev["source_url"], "glow": C.MINEFIELD_GLOW,
                         "arrows": C.ARROWS, "arrowMinP": C.ARROW_MIN_P, "langs": self.cfg["_langs"]}}

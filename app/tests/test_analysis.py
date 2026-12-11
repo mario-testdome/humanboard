@@ -78,8 +78,8 @@ def test_queue_order_is_decided_when_a_worker_takes_a_job():
         # a viewer opens game B at ply 1 after they were queued: the order follows
         p.views[7] = (b.key, 1)
         out = [(await p.q.get()) for _ in range(6)]
-        assert [(j["key"], j["ply"]) for j in out] == [("A-2", 1), ("A-2", 4), ("A-1", 3), ("A-2", 2), ("A-2", 3),
-                                                       ("A-2", 0)]
+        assert [(j["key"], j["ply"]) for j in out] == [("A-1-2", 1), ("A-1-2", 4), ("A-1-1", 3), ("A-1-2", 2), ("A-1-2", 3),
+                                                       ("A-1-2", 0)]
     asyncio.run(go())
 
 
@@ -94,7 +94,12 @@ def test_queue_ranks():
     assert p._rank(job(2)) == (0,) and p._rank(job(4)) == (1,)
     assert p._rank(job(3)) < p._rank(job(1))                     # after the viewed one first
     p.wanted[(g.key, 0)] = time.time()                           # the AI coach waits for it
-    assert p._rank(job(0)) == (0,) and p._rank({"kind": "curve", "fen": "x"}) == (0,)
+    assert p._rank(job(0)) == (0,)
+    # graphs: first when someone waits for one, else after the analyses of the same kind of position
+    p.curve_jobs["x"] = None
+    assert p._rank({"kind": "curve", "fen": "x"}) == (0,)
+    assert p._rank({"kind": "curve", "fen": "y", "key": g.key, "ply": 4}) == (1, 1)
+    assert p._rank({"kind": "curve", "fen": "y", "key": g.key, "ply": 1}) == (3, 1)
 
 
 def test_toby_worker_shows_the_arrows_first_then_marks_and_chances(monkeypatch):

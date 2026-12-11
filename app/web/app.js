@@ -1,5 +1,6 @@
-/* HumanBoard widget: overview of games + game screen with the analysis drawn on the board.
-   Data: GET /api/state, GET /api/game/{key}, and one SSE stream /events (snapshot, game, analysis, broadcast). */
+/* HumanBoard widget: overview of games (by round and group) + game screen with the analysis drawn on the board.
+   Data: GET /api/round/{n}, GET /api/game/{key}, and one SSE stream /events (snapshot, rounds, game, analysis,
+   broadcast). */
 import { Chessground } from "./vendor/chessground/chessground.min.js";
 import { Chess, normalizeMove, castlingSide } from "./vendor/chessops/chess.js";
 import { parseFen, makeFen } from "./vendor/chessops/fen.js";
@@ -12,12 +13,16 @@ const setPref = (k, v) => localStorage.setItem("hb." + k, v);
 
 const $ = (id) => document.getElementById(id);
 const G = {
-  games: {},          // key -> summary (meta + latest practical chances)
+  games: {},          // key -> summary (meta + latest practical chances), of the rounds loaded
   full: {},           // key -> full game (moves, fens, analysis) for games the viewer opened
   cfg: { glow: 0.25 },
   broadcasts: [],
+  rounds: [],         // [{n, name, status, startsAt}] from the server
+  liveRound: null,    // the tournament's current round (the server says which)
+  round: null,        // the round the list shows
+  roundPinned: false, // the viewer picked another round than the current one (else the list follows the current)
+  roundLoaded: {},    // n -> true when that round's rows are in G.games
   group: pref("group") || null,
-  followP: new Set(JSON.parse(pref("followP") || "[]")),  // followed players (FIDE id or name)
   lang: "en", T: {}, EN: {},  // interface language and its texts (web/i18n/<code>.json)
   query: "",
   ctx: [],            // keys for the ‹ › game arrows (list the viewer came from)
@@ -103,9 +108,6 @@ function aiHtml(text, lead = true) {
   const m = lead && text.match(/^([\s\S]+?[.!?])\s+([\s\S]+)$/);
   return m ? `<strong class="ai-lead">${sanBold(esc(m[1]))}</strong> ${sanBold(esc(m[2]))}` : sanBold(esc(text));
 }
-// a player is followed by FIDE id (same person across rounds and boards), or by name without one
-const pid = (p) => (p.fideId ? "f" + p.fideId : "n" + norm(p.name));
-const followed = (p) => !!p && G.followP.has(pid(p));
 // Long names in narrow places (list rows): the full name if it fits, else surname with initials, else the surname
 // alone. "Silva Honores, Luciana" -> "Silva Honores, L." -> "Silva Honores"; without a comma the last word is the
 // surname: "John Veny Akkarakaran" -> "J. V. Akkarakaran" -> "Akkarakaran". A one-letter surname ("B, Adhiban")
@@ -143,20 +145,14 @@ function nameRoom() {
   const list = listBeside() ? 280 : Math.min(window.innerWidth, 560);
   return el && el.clientWidth ? el.clientWidth : list - 138;
 }
-function playerHtml(p, star, compact) {
+function playerHtml(p, compact) {
   if (!p) return "";
   const ti = p.title ? `<b class="title">${esc(p.title)}</b> ` : "";
   const r = p.elo ? p.elo : `<span title="${esc(tx("unrTitle", { elo: p.elo_eff }))}">${esc(tx("unr"))}</span>`;
-  const on = followed(p);
-  const st = star ? `<button class="pstar${on ? " on" : ""}" data-pid="${esc(pid(p))}" title="${esc(tx(on ? "unfollow" : "follow", { name: p.name }))}">${on ? "&#9733;" : "&#9734;"}</button>`
-    : on ? `<span class="pfol">&#9733;</span>` : "";
   // room for the name: the line minus title and rating
   const fixed = (p.title ? textW(p.title + " ", "700 14px") : 0) + textW(" " + (p.elo || tx("unr")), "11.7px") + 2;
   const nm = compact ? `<span title="${esc(p.name)}">${esc(nameFits(p.name, compact - fixed))}</span>` : esc(p.name);
-  return `${st}${ti}${nm} <small>${r}</small>`;
-}
-function followedKeys() {
-  return gameKeysSorted().filter((k) => followed(G.games[k].white) || followed(G.games[k].black));
+  return `${ti}${nm} <small>${r}</small>`;
 }
 function clocksBefore(game, ply) {
   let w = game.tc ? game.tc[0] : 5400, b = w;
@@ -167,8 +163,10 @@ function clocksBefore(game, ply) {
   }
   return [w, b];
 }
+// the games of the round the list shows, by group and board
 function gameKeysSorted() {
-  return Object.values(G.games).sort((a, b) => a.group.localeCompare(b.group) || a.board - b.board).map((g) => g.key);
+  return Object.values(G.games).filter((g) => g.round === G.round)
+    .sort((a, b) => a.group.localeCompare(b.group) || a.board - b.board).map((g) => g.key);
 }
 
 /* ---------- move quality (arrows, tags) ---------- */
@@ -205,20 +203,36 @@ function connect() {
   es = new EventSource("/events");
   es.addEventListener("open", () => setConn("ok", "live"));
   es.addEventListener("error", () => setConn("bad", "reconnecting"));
+  // on (re)connecting: the rounds and the current round's games; another round the viewer shows is loaded again
   es.addEventListener("snapshot", (e) => {
     const d = JSON.parse(e.data);
-    G.games = {};
+    G.games = {}; G.roundLoaded = {};
+    G.rounds = d.rounds || []; G.liveRound = d.current ?? null;
     for (const g of d.games) G.games[g.key] = g;
+    G.roundLoaded[G.liveRound] = true;
+    if (!G.roundPinned || G.round == null) G.round = G.liveRound;
     G.broadcasts = d.broadcasts || [];
     if (d.serverTime) G.skew = d.serverTime - Date.now() / 1000;  // server clock minus ours, for running clocks
     if (d.cfg) G.cfg = { ...G.cfg, ...d.cfg };
     G.full = {};
+    if (G.round !== G.liveRound) loadRound(G.round);
     if (G.cur) openGame(G.cur, false);
-    else if (listBeside() && !G.autoOpened && d.games.length) {
+    else if (listBeside() && !G.autoOpened && d.games.length && G.round === G.liveRound) {
       // wide screens show the list beside the board: open the first game of the first group rather than leave
       // the board empty (once; the address stays without a game, so going back still shows the list alone)
       G.autoOpened = true;
       openGame(gameKeysSorted()[0], false);
+    }
+    scheduleRender();
+  });
+  // a round started or ended: a viewer on the current round moves on with it
+  es.addEventListener("rounds", (e) => {
+    const d = JSON.parse(e.data);
+    G.rounds = d.rounds || [];
+    if (d.current !== G.liveRound) {
+      G.liveRound = d.current;
+      if (!G.roundPinned) selectRound(d.current);
+      else G.roundPinned = G.round !== G.liveRound;
     }
     scheduleRender();
   });
@@ -233,14 +247,36 @@ function connect() {
   es.addEventListener("row", (e) => onGame(JSON.parse(e.data)));      // list row only (no moves)
   es.addEventListener("rowa", (e) => onRowAnalysis(JSON.parse(e.data)));
 }
-// The server sends each client only what its screen shows: rows of the listed group (all while searching),
-// followed games, and everything about the open game. Sent again whenever that changes.
+// The server sends each client only what its screen shows: rows of the listed group (all while searching) in the
+// round shown, and everything about the open game. Sent again whenever that changes.
 let sseId = null, subSig = "";
 function subscription() {
   const listShown = !G.cur || listBeside();
   const rows = !listShown ? [] : G.query || !G.group ? ["*"] : [G.group];
   // view: the ply on the board (null = the game's current position): analysed next if it is not yet
-  return { rows, follow: followedKeys(), game: G.cur, view: G.cur ? G.view : null };
+  return { rows, round: G.round, game: G.cur, view: G.cur ? G.view : null };
+}
+// The rows of round n (the current round's come with the snapshot).
+async function loadRound(n) {
+  if (n == null || G.roundLoaded[n]) return;
+  G.roundLoaded[n] = "loading";
+  try {
+    const r = await fetch(`/api/round/${n}`);
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    for (const g of d.games) G.games[g.key] = Object.assign(G.games[g.key] || {}, g);
+    G.roundLoaded[n] = true;
+  } catch (e) {
+    delete G.roundLoaded[n];
+  }
+  scheduleRender();
+}
+function selectRound(n) {
+  if (n == null) return;
+  G.round = n;
+  G.roundPinned = n !== G.liveRound;
+  loadRound(n);
+  scheduleRender();
 }
 function syncSub(force) {
   if (sseId == null) return;
@@ -314,9 +350,10 @@ function renderOverview() {
   const gs = groups();
   if (!G.group || !gs.includes(G.group)) G.group = gs[0] || null;
   setHtml("groups", gs.map((g) => `<button data-g="${esc(g)}" class="${g === G.group ? "on" : ""}">${esc(groupLabel(g))}</button>`).join(""));
-  const b = G.broadcasts.find((x) => x && x.round);
-  const live = G.broadcasts.some((x) => x && x.status === "live");
-  $("round").textContent = b ? `${b.round}${live ? "" : b.status === "finished" ? " · " + tx("finished") : ""}` : "";
+  // the round shown, under the event's name: "Round 3" (live), "Round 2 · finished"
+  const rd = G.rounds.find((r) => r.n === G.round);
+  $("round").textContent = rd ? `${rd.name}${rd.status === "finished" ? " · " + tx("finished") : ""}` : "";
+  renderRounds();
 
   let keys;
   if (G.query) {
@@ -329,20 +366,25 @@ function renderOverview() {
   const room = nameRoom();
   setHtml("list", keys.map((k) => rowHtml(G.games[k], !!G.query, room)).join(""));
   if (nameRoom() !== room) scheduleRender();  // first rows or a new width: names measured again
-  $("empty").classList.toggle("hidden", Object.keys(G.games).length > 0);
-  $("empty").textContent = tx(G.broadcasts.length ? "roundNotStarted" : "connectingDots");
+  const none = gameKeysSorted().length === 0;
+  $("empty").classList.toggle("hidden", !none);
+  $("empty").textContent = tx(G.roundLoaded[G.round] === "loading" ? "loading" : G.broadcasts.length || G.rounds.length ? "roundNotStarted" : "connectingDots");
   $("conn-text").textContent = tx(connState[1]);
-
-  // games of the followed players (tap ☆ next to a name on the game screen)
-  const favs = followedKeys();
-  $("favs").classList.toggle("hidden", favs.length === 0);
-  const nm = (p) => (followed(p) ? `<b>${esc(short(p.name))}</b>` : esc(short(p.name)));
-  setHtml("fav-strip", favs.map((k) => {
-    const g = G.games[k];
-    return `<div class="card" data-k="${esc(k)}" data-ctx="fav"><span class="muted">${esc(groupLabel(g.group))} · ${g.board}</span> ${resultText(g)}<br>${nm(g.white)} – ${nm(g.black)}</div>`;
-  }).join(""));
 }
-const short = (n) => (n || "").split(",")[0];
+// Round chips under the groups (as Lichess' round list, but one tap away): the current round has a red dot, rounds
+// that have not started are greyed out. Viewing an earlier round: a line with "Back to live".
+function renderRounds() {
+  const rs = G.rounds;
+  setHtml("rounds", rs.length > 1 ? rs.map((r) => {
+    const off = r.status === "upcoming" && r.n !== G.liveRound;
+    const cls = [r.n === G.round ? "on" : "", r.status === "live" ? "live" : ""].join(" ").trim();
+    return `<button data-r="${r.n}" class="${cls}"${off ? " disabled" : ""} title="${esc(r.name)}" aria-label="${esc(r.name)}">${r.n}</button>`;
+  }).join("") : "");
+  $("rounds").setAttribute("aria-label", tx("rounds"));
+  const old = G.round != null && G.liveRound != null && G.round !== G.liveRound;
+  const live = G.rounds.find((r) => r.n === G.liveRound);
+  setHtml("round-note", old ? `<button id="to-live" class="link">${esc(tx(live && live.status === "live" ? "backToLive" : "backToCurrent"))} ›</button>` : "");
+}
 const groupLabel = (g) => (G.cfg.groupLabel || "Group {group}").replace("{group}", g);
 function resultText(g) {
   return g.result && g.result !== "*" ? esc(g.result.replace("1/2", "½").replace("1/2", "½")) : `<span class="livetag">${esc(tx("live"))}</span>`;
@@ -357,7 +399,7 @@ function miniBar(g) {
 function rowHtml(g, showGroup, room) {
   return `<li data-k="${esc(g.key)}" class="${g.key === G.cur ? "sel" : ""}">
     <div class="no">${showGroup ? `<div class="grp">${esc(g.group)}</div>` : ""}${g.board}</div>
-    <div class="names"><div>${playerHtml(g.white, false, room)}</div><div>${playerHtml(g.black, false, room)}</div>${miniBar(g)}</div>
+    <div class="names"><div>${playerHtml(g.white, room)}</div><div>${playerHtml(g.black, room)}</div>${miniBar(g)}</div>
     <div class="res">${resultText(g)}<br><small>${g.ply ? esc(tx("moveN", { n: Math.ceil(g.ply / 2) })) : ""}</small></div></li>`;
 }
 
@@ -376,6 +418,9 @@ async function openGame(key, push = true) {
     const f = await r.json();
     f.moves = f.moves || [];
     G.full[key] = f;
+    // a game of another round (a shared link, ‹ ›): the list shows its round
+    if (!G.games[key]) G.games[key] = Object.fromEntries(Object.entries(f).filter(([k]) => !["moves", "fens", "analysis"].includes(k)));
+    if (f.round != null && f.round !== G.round && G.cur === key) selectRound(f.round);
   } catch (e) {
     delete G.full[key];
   }
@@ -410,7 +455,7 @@ function setView(ply) {
 function renderGame() {
   const f = G.full[G.cur], s = G.games[G.cur];
   if (!s) { $("state").textContent = tx("gameNotFound"); return; }
-  $("board-label").textContent = tx("boardLabel", { group: groupLabel(s.group), n: s.board });
+  $("board-label").textContent = tx(G.rounds.length > 1 ? "boardLabelRound" : "boardLabel", { group: groupLabel(s.group), n: s.board, r: s.round });
   const url = (f && f.url) || s.url;
   $("lichess").classList.toggle("hidden", !url);
   if (url) $("lichess").href = url;
@@ -434,8 +479,8 @@ function renderGame() {
   const running = !inLine && f.result === "*" && f.moveAt && ply === f.moves.length;
   if (running) clk[tm] = Math.max(0, clk[tm] - (f.clockRate || 1) * (Date.now() / 1000 + (G.skew || 0) - f.moveAt));
   G.clockRunning = !!running;
-  setHtml("p-top", `<span>${playerHtml(f[top], true)}</span><span class="clk">${fmtClock(clk[top])}</span>`);
-  setHtml("p-bottom", `<span>${playerHtml(f[bot], true)}</span><span class="clk">${fmtClock(clk[bot])}</span>`);
+  setHtml("p-top", `<span>${playerHtml(f[top])}</span><span class="clk">${fmtClock(clk[top])}</span>`);
+  setHtml("p-bottom", `<span>${playerHtml(f[bot])}</span><span class="clk">${fmtClock(clk[bot])}</span>`);
   $("p-top").classList.toggle("tomove", tm === top && ply === f.moves.length && f.result === "*");
   $("p-bottom").classList.toggle("tomove", tm === bot && ply === f.moves.length && f.result === "*");
 
@@ -770,6 +815,7 @@ function requestCoach(f, ply) {
       if (j.text) { const a = f.analysis[ply] && f.analysis[ply].fen === fen ? f.analysis[ply] : (f.analysis[ply] = { fen }); a[k] = j; }
       else if (j.notready) note = tx("waitingAnalysis");
       else if (j.limit) note = tx("coachLimit");
+      else if (j.none) note = tx("coachNone");  // archive: no text was written for this position
       else note = tx("coachOff");
     } catch (e) {
       note = tx("coachOff");
@@ -795,7 +841,7 @@ function requestByRating() {
       const j = await postJson("/api/byrating", { key: f.key, ply: curPly(f) });
       if (BYR.fen !== fen) return;
       if (j.moves) Object.assign(BYR, { data: j, state: "ready" });
-      else BYR.state = j.over ? "over" : "busy";
+      else BYR.state = j.over ? "over" : j.none ? "none" : "busy";
     } catch (e) {
       if (BYR.fen === fen) BYR.state = "busy";
     }
@@ -856,6 +902,7 @@ function byRatingHtml() {
     (G.byrInfo ? `<div class="byr-info">${esc(tx("byrInfo"))}</div>` : "");
   if (BYR.fen !== G.curFen || BYR.state === "loading") return h + `<p class="ai-note">${esc(tx("calculating"))}</p>`;
   if (BYR.state === "over") return h + `<p class="ai-note">${esc(tx("byrOver"))}</p>`;
+  if (BYR.state === "none") return h + `<p class="ai-note">${esc(tx("byrNoneSaved"))}</p>`;
   if (BYR.state !== "ready") return h + `<p class="ai-note">${esc(tx("byrBusy"))}</p>`;
   const { grid, moves } = BYR.data;
   if (!moves.length) return h + `<p class="ai-note">${esc(tx("byrNone"))}</p>`;
@@ -1039,25 +1086,16 @@ function bind() {
     const li = e.target.closest("li"); if (!li) return;
     G.ctx = G.listKeys.slice(); G.view = null; openGame(li.dataset.k);
   });
-  $("fav-strip").addEventListener("click", (e) => {
-    const c = e.target.closest(".card"); if (!c) return;
-    G.ctx = followedKeys(); G.view = null; openGame(c.dataset.k);
+  $("rounds").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || b.disabled) return;
+    selectRound(+b.dataset.r);
   });
+  $("round-note").addEventListener("click", (e) => { if (e.target.closest("#to-live")) selectRound(G.liveRound); });
   $("langs").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || b.dataset.l === G.lang) return;
     setPref("lang", b.dataset.l);
     loadLang(b.dataset.l);
   });
-  // ☆ next to a player's name: follow that player (their games appear under "Following")
-  const onStar = (e) => {
-    const b = e.target.closest(".pstar"); if (!b) return;
-    const id = b.dataset.pid;
-    G.followP.has(id) ? G.followP.delete(id) : G.followP.add(id);
-    setPref("followP", JSON.stringify([...G.followP]));
-    scheduleRender();
-  };
-  $("p-top").addEventListener("click", onStar);
-  $("p-bottom").addEventListener("click", onStar);
   $("back").addEventListener("click", closeGame);
   $("prev-game").addEventListener("click", () => stepGame(-1));
   $("next-game").addEventListener("click", () => stepGame(1));
