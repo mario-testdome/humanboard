@@ -3,7 +3,7 @@
 # (installed by tools/setup.sh).
 [project]
 name = "humanboard"
-version = "0.3.0"
+version = "0.3.1"
 description = "Live chess broadcast with human move prediction and practical chances (Toby 2), fed by Lichess broadcasts"
 readme = "README.md"
 license = "AGPL-3.0-only"
