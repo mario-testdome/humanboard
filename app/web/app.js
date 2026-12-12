@@ -568,6 +568,7 @@ function renderGame() {
 // Beside the board (two or three columns): the side column ends level with the board's bottom edge, so the moves
 // above take what the fixed-size panel leaves and the panel's bottom lines up with the board.
 const SIDE = matchMedia("(min-width: 700px) and (min-height: 541px)");
+const LAND = matchMedia("(orientation: landscape) and (max-height: 540px)");  // as style.css's phone landscape
 function fitSide() {
   const side = document.querySelector(".gside");
   if (!side) return;
@@ -945,7 +946,14 @@ function byRatingHtml() {
     (G.byrInfo ? `<div class="byr-info">${esc(tx("byrInfo"))}</div>` : "");
   // drawn at the panel's real width (1 unit = 1 px), so the text stays readable in a narrow column
   const box = $("ai"), W = Math.max(280, Math.min(640, Math.round((box.clientWidth || 360) - 26)));
-  const H = Math.round(Math.max(200, Math.min(280, W * 0.62))), L = 40, R = 70, T = 18, B = 26;
+  let H = Math.round(Math.max(200, Math.min(280, W * 0.62)));
+  if (LAND.matches) {  // phone on its side: as low as needed for the whole panel to fit beside the board unscrolled
+    const game = $("game"), cur = box.querySelector(".byr-svg, .byr-wait");
+    const chrome = cur ? box.offsetHeight - cur.getBoundingClientRect().height : 90;
+    const top = box.getBoundingClientRect().top - game.getBoundingClientRect().top + game.scrollTop;
+    H = Math.round(Math.max(120, Math.min(H, game.clientHeight - top - chrome - 8)));
+  }
+  const L = 40, R = 70, T = 18, B = 26;
   // a note takes the graph's place at the graph's height, so the panel keeps its size while it loads
   const note = (key) => h + `<div class="byr-wait" style="height:${H + 4}px"><p class="ai-note">${esc(tx(key))}</p></div>`;
   if (BYR.fen !== G.curFen || BYR.state === "loading") return note("calculating");

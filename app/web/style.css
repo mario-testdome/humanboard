@@ -242,7 +242,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   #state { order: 5; }
   .controls { order: 6; padding-bottom: 2px; }
   .gside { order: 7; display: flex; flex-direction: column; }
-  .gside .ai { order: 0; margin: 6px 8px; }
+  .gside .ai { order: 0; margin: 6px 8px; padding: 8px 10px; }
+  .gside .ai .ai-head { margin-bottom: 2px; }
+  .gside .ai .ai-when { flex-basis: auto; }  /* "after 17... Dc6" beside the title, one line less */
   .gside .moves { order: 1; max-height: none; overflow: visible; }
   .legend { order: 8; padding-bottom: 8px; }
   .credits { max-width: none; }
