@@ -943,15 +943,17 @@ function byRatingHtml() {
   let h = `<div class="byr-sub muted"><span>${esc(tx("byrSub"))}</span><button class="info${G.byrInfo ? " on" : ""}" ` +
     `aria-expanded="${!!G.byrInfo}" aria-label="${esc(tx("byrInfoAria"))}">ⓘ</button></div>` +
     (G.byrInfo ? `<div class="byr-info">${esc(tx("byrInfo"))}</div>` : "");
-  if (BYR.fen !== G.curFen || BYR.state === "loading") return h + `<p class="ai-note">${esc(tx("calculating"))}</p>`;
-  if (BYR.state === "over") return h + `<p class="ai-note">${esc(tx("byrOver"))}</p>`;
-  if (BYR.state === "none") return h + `<p class="ai-note">${esc(tx("byrNoneSaved"))}</p>`;
-  if (BYR.state !== "ready") return h + `<p class="ai-note">${esc(tx("byrBusy"))}</p>`;
-  const { grid, moves } = BYR.data;
-  if (!moves.length) return h + `<p class="ai-note">${esc(tx("byrNone"))}</p>`;
   // drawn at the panel's real width (1 unit = 1 px), so the text stays readable in a narrow column
   const box = $("ai"), W = Math.max(280, Math.min(640, Math.round((box.clientWidth || 360) - 26)));
   const H = Math.round(Math.max(200, Math.min(280, W * 0.62))), L = 40, R = 70, T = 18, B = 26;
+  // a note takes the graph's place at the graph's height, so the panel keeps its size while it loads
+  const note = (key) => h + `<div class="byr-wait" style="height:${H + 4}px"><p class="ai-note">${esc(tx(key))}</p></div>`;
+  if (BYR.fen !== G.curFen || BYR.state === "loading") return note("calculating");
+  if (BYR.state === "over") return note("byrOver");
+  if (BYR.state === "none") return note("byrNoneSaved");
+  if (BYR.state !== "ready") return note("byrBusy");
+  const { grid, moves } = BYR.data;
+  if (!moves.length) return note("byrNone");
   Object.assign(BYR, { W, L, R });
   const max = Math.min(1, Math.max(0.2, Math.ceil(Math.max(...moves.flatMap((m) => m.ps)) * 10 + 0.5) / 10));
   const X = (i) => L + i * (W - L - R) / (grid.length - 1);

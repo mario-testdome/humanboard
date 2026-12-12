@@ -195,16 +195,16 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 @media (min-width: 700px) and (min-height: 541px) {
   #app { max-width: none; }
   #overview { max-width: 560px; margin: 0 auto; }
-  #game:not(.hidden) { display: grid; grid-template-columns: minmax(340px, min(676px, calc(100vh - 164px))) 320px;
+  #game:not(.hidden) { display: grid; grid-template-columns: minmax(340px, min(820px, calc(100vh - 164px))) 320px;
     justify-content: center; gap: 0 14px; align-items: start; }
   /* beside the board: the moves fill the column from the top, the "moves by rating" panel sits at the bottom, its
      bottom edge level with the board's (fitSide in app.js sets the column's height), always the same size */
   .gside { padding-top: 52px; display: flex; flex-direction: column; }
   .gside .moves { order: 0; flex: 1 1 auto; min-height: 60px; max-height: none; align-content: flex-start; }
-  .gside .ai { order: 1; flex: none; margin: 8px 0 0; height: var(--side-panel, 360px); overflow: hidden; }
+  .gside .ai { order: 1; flex: none; margin: 8px 0 0; height: var(--side-panel, 360px); overflow-y: auto; }
 }
 @media (min-width: 1100px) and (min-height: 541px) {
-  #app { max-width: 1420px; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 0 14px; }
+  #app { max-width: 1600px; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 0 14px; }
   #overview { display: block !important; max-width: none; margin: 0; max-height: 100vh; overflow-y: auto; overflow-x: hidden;
     border-right: 1px solid var(--line); position: sticky; top: 0; }
   #game:not(.hidden) { justify-content: start; }
@@ -212,7 +212,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
      height 0 keeps it from setting the row's height, min-height 100% stretches it to the row the game sets */
   #app:has(#game:not(.hidden)) #overview { height: 0; min-height: 100%; max-height: none; position: static; }
   #back { visibility: hidden; }
-  .credits { max-width: 1420px; }
+  .credits { max-width: 1600px; }
   /* the narrow list column: the connection shows as its dot only, group buttons a little smaller */
   #overview #conn-text { display: none; }
   #overview .tabs { grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 5px; }
@@ -260,10 +260,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* beside the board it is as wide as the game (board + moves); with the list of games on the left it spans all three
    columns (280 + 14 + board + 14 + 320 px), so it sits under the analysis as well as under the board */
 @media (min-width: 700px) and (min-height: 541px) {
-  .howto { width: 100%; max-width: calc(334px + max(340px, min(676px, 100vh - 164px))); }
+  .howto { width: 100%; max-width: calc(334px + max(340px, min(820px, 100vh - 164px))); }
 }
 @media (min-width: 1100px) and (min-height: 541px) {
-  .howto { grid-column: 1 / -1; justify-self: start; margin: 12px 0 0; max-width: calc(628px + max(340px, min(676px, 100vh - 164px))); }
+  .howto { grid-column: 1 / -1; justify-self: start; margin: 12px 0 0; max-width: calc(628px + max(340px, min(820px, 100vh - 164px))); }
 }
 @media (orientation: landscape) and (max-height: 540px) { .howto { max-width: none; margin: 12px 10px 0; } }
 
