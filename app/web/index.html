@@ -35,26 +35,23 @@
       <button id="next-game" class="icon" data-i18n-aria="nextGame">&#8250;</button>
       <a id="lichess" class="lichess hidden" target="_blank" rel="noopener" data-i18n-title="lichessTitle"><span data-i18n="lichess">Lichess</span> &#8599;</a>
     </header>
+    <div class="board-col">
     <div id="p-top" class="player"></div>
     <div class="board-wrap">
       <div id="bar" class="bar" title="Practical chances" data-i18n-title="barTitle"><div id="bar-black" class="seg black"></div><div id="bar-draw" class="seg draw"></div><div id="bar-white" class="seg white"></div></div>
       <div id="board-box" class="board-box"><div id="board" class="cg-wrap"></div><div id="bubble" class="bubble hidden"></div></div>
     </div>
     <div id="p-bottom" class="player"></div>
-    <div id="chances" class="chances" data-i18n-title="chancesTitle" role="button" tabindex="0"></div>
+    </div>
     <div id="state" class="state"></div>
     <div class="controls">
       <button id="first" class="icon" data-i18n-aria="first">&#171;</button>
       <button id="prev" class="icon" data-i18n-aria="prev">&#8249;</button>
-      <button id="live" class="live">Live</button>
       <button id="next" class="icon" data-i18n-aria="next">&#8250;</button>
-      <button id="flip" class="icon" data-i18n-aria="flip">&#8645;</button>
-    </div>
-    <div class="legend">
-      <span><i class="mk blunder">??</i><span data-i18n="legBlunder">blunder</span></span><span><i class="mk mistake">?</i><span data-i18n="legMistake">mistake</span></span><span><i class="mk inaccuracy">?!</i><span data-i18n="legInaccuracy">inaccuracy</span></span><span><i class="sw good"></i><span data-i18n="legGood">good</span></span><span><i class="mk very_good">!</i><span data-i18n="legVeryGood">very good</span></span><span><i class="mk excellent">!!</i><span data-i18n="legExcellent">excellent</span></span>
+      <button id="last" class="icon" data-i18n-aria="last">&#187;</button>
     </div>
    </div>
-   <!-- AI coach / by rating and the moves: above the moves in portrait, under them beside the board -->
+   <!-- AI coach / by rating (app.js puts the moves under the navigation, on phones into it as one line) -->
    <div class="gside">
     <div id="ai" class="ai hidden" aria-live="polite"></div>
     <div id="moves" class="moves"></div>
@@ -65,13 +62,13 @@
     <p data-i18n-html="how1"></p>
     <p data-i18n-html="how2"></p>
     <p data-i18n-html="how3"></p>
-    <p data-i18n-html="how4"></p>
+    <p id="how4" data-i18n-html="how4"></p>
   </details>
 </div>
 <footer class="credits">
   <p><span data-i18n="creditAuthor">HumanBoard by Mario Živić ·</span> <a href="https://newzgclassic.com" target="_blank" rel="noopener">New Zagreb Classic</a></p>
   <p><span data-i18n="creditToby">Human moves and practical chances by</span> <a href="https://toby.tribychess.org" target="_blank" rel="noopener">Toby &copy; Yosha Iglesias, toby.tribychess.org</a></p>
-  <p><span><span data-i18n="creditEngine">Engine</span> <a href="https://stockfishchess.org" target="_blank" rel="noopener">Stockfish</a></span><span><span data-i18n="creditLichess">Live games via</span> <a href="https://lichess.org/broadcast" target="_blank" rel="noopener">Lichess</a></span><span><span data-i18n="creditBoard">Board</span> <a href="https://github.com/lichess-org/chessground" target="_blank" rel="noopener">chessground</a> (GPL-3.0)</span><!--source--><span><a href="{{SOURCE}}" target="_blank" rel="noopener" data-i18n="creditSource">Source code</a> (AGPL-3.0)</span><!--/source--></p>
+  <p><span id="credit-engine"><span data-i18n="creditEngine">Engine</span> <a href="https://stockfishchess.org" target="_blank" rel="noopener">Stockfish</a></span><span><span data-i18n="creditLichess">Live games via</span> <a href="https://lichess.org/broadcast" target="_blank" rel="noopener">Lichess</a></span><span><span data-i18n="creditBoard">Board</span> <a href="https://github.com/lichess-org/chessground" target="_blank" rel="noopener">chessground</a> (GPL-3.0)</span><!--source--><span><a href="{{SOURCE}}" target="_blank" rel="noopener" data-i18n="creditSource">Source code</a> (AGPL-3.0)</span><!--/source--></p>
 </footer>
 <script type="module" src="/static/app.js"></script>
 </body>

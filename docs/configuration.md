@@ -135,7 +135,7 @@ games = "demo/nzc2026.pgn"
 | Setting | Meaning |
 |---|---|
 | `enabled` | `"on"` or `"off"`. |
-| `games` | The games, as PGN with clocks and a `[Group "A"]` tag per game, relative to the settings file. Default: eight games of New Zagreb Classic 2026. Their analysis and AI coach texts are in the file beside it, `<name>.v3.pack.json.gz` (see [architecture](architecture.md#demo-mode)). |
+| `games` | The games, as PGN with clocks and a `[Group "A"]` tag per game, relative to the settings file. Default: eight games of New Zagreb Classic 2026. Their analysis (Toby and the "moves by rating" curves, no AI coach texts) is in the file beside it, `<name>.v3.pack.json.gz` (see [architecture](architecture.md#demo-mode)). |
 | `label` | Shown where the round would be. Default "Demo · New Zagreb Classic 2026". |
 | `speed` | A move comes after the time the player really took, times this (between 3 and 40 seconds). Default `0.1` (a 5-minute think takes 30 s); the clock of the player to move then runs 10 seconds per second. |
 

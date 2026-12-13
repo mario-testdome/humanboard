@@ -32,7 +32,7 @@ def test_toby_summary_classes_chances_and_marks():
     assert s["moves"][0]["wdl"] == [0.25, 0.35, 0.4]
     assert s["mine"] == pytest.approx(0.05)
     f3 = next(m for m in s["moves"] if m["uci"] == "f2f3")
-    # marks against the best option (e4, 0.575 for the mover): f3 gives away 0.225
+    # marks against the best likely move (e4, 0.575 for the mover): f3 gives away 0.225
     assert f3["mark"] == "blunder" and f3["drop"] == pytest.approx(0.225) and "mark" not in s["moves"][0]
     assert set(f3) == {"uci", "san", "p", "wdl", "es", "cls", "mark", "drop"}  # nothing unused
 
@@ -50,6 +50,7 @@ def test_best_option_is_a_likely_move():
     s = toby_summary(parse_block(block), white_to_move=True)
     e4, f3 = s["moves"][0], next(m for m in s["moves"] if m["uci"] == "f2f3")
     assert e4["drop"] == 0 and "mark" not in e4 and f3["drop"] < 0
+    assert s["best"] == "e2e4"  # named for the page's move card
 
 
 def test_very_good_and_excellent_from_the_gain_over_the_average():

@@ -1,7 +1,7 @@
 # The app (developer notes)
 
-One program: it follows Lichess broadcasts, analyses every position with Toby 2, writes AI coach texts on request
-(with a few Stockfish searches each), and serves the widget plus one SSE stream. How it works: [../docs/architecture.md](../docs/architecture.md).
+One program: it follows Lichess broadcasts, analyses every position with Toby 2, writes AI coach texts when they are turned on
+(off by default; a few Stockfish searches each), and serves the widget plus one SSE stream. How it works: [../docs/architecture.md](../docs/architecture.md).
 Settings: [../docs/configuration.md](../docs/configuration.md).
 
 ## Run locally
@@ -32,7 +32,7 @@ bash run.sh                      # or: bash run.sh other-settings.toml
 
 | Test file | Covers |
 |---|---|
-| `tests/test_analysis.py` | Toby output parsing, marks against the best option, the played move, the first and the deepened block; the queue order and ranks, recalculation on the clock, the hardware plan, "moves by rating" |
+| `tests/test_analysis.py` | Toby output parsing, marks against the best likely move, the played move, the first and the deepened block; the queue order and ranks, recalculation on the clock, the hardware plan, "moves by rating" |
 | `tests/test_coach.py` | The AI coach: its Stockfish searches, the brief (no engine numbers, lines, threats, traps, form, memory, openings), the call in every language, the coach endpoint |
 | `tests/test_server.py` | Ratings, time controls, corrections and rating changes; the SSE hub sending each client only what it shows |
 | `tests/test_settings.py` | `settings.toml` and the wizard |
@@ -54,7 +54,7 @@ bash run.sh                      # or: bash run.sh other-settings.toml
 | `humanboard/state.py` | Games, full FEN per ply, ratings, time controls, corrections, the overview sent to new viewers |
 | `humanboard/analysis.py` | `Analyser` and `JobQueue` (rank computed when a worker takes a job), Toby workers, grading of played moves, recalculation on the clock (checked every 30 s), "moves by rating" curves, the AI coach's Stockfish searches |
 | `humanboard/engines.py` | Toby (own UCI loop: clocked `go infinite`, first and deepened block, `toby level ... dist`) and Stockfish (python-chess) |
-| `humanboard/grading.py` | What Toby's answer means: marks on the practical-chances scale (against the best option), the played move, chance of a mistake, the first block's view, the arrows shown, the main idea, a trap, the position for the threat search |
+| `humanboard/grading.py` | What Toby's answer means: marks on the practical-chances scale (against the best likely move), the played move, chance of a mistake, the first block's view, the arrows shown, the main idea, a trap, the position for the threat search |
 | `humanboard/demo.py` | Demo mode: games replayed in a loop with analysis from a pack; `build` and `ai` commands that make the pack |
 | `humanboard/openings.py` | Opening names and ECO codes by position, from the Lichess opening table in `data/openings` |
 | `humanboard/coach_brief.py` | The brief for the AI coach in words, no engine numbers (no player names): story, last move, position, threat, options with their roles, practical chances, the moment and icon |

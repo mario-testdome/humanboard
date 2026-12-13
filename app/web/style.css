@@ -3,7 +3,7 @@
   --red: #930a02; --ink: #222; --muted: #6b6b6b; --line: #e6e1da; --bg: #fff; --soft: #f7f3ee;
   --beige: #eac7a0;
   /* one colour per move mark, the same everywhere (arrow, badge on the arrow, badge on the square, move list, AI
-     flag, "moves by rating" graph, legend); -text: the same colour darkened for text on white */
+     flag, "moves by rating" graph); -text: the same colour darkened for text on white */
   --m-blunder: #d32f2f; --m-mistake: #ef6c00; --m-inaccuracy: #f2b600; --m-inaccuracy-text: #a67c00;
   --m-good: #6b7280; --m-very-good: #22ac38; --m-excellent: #14b8a6; --m-excellent-text: #0f8f82;
   --m-first: #9aa5b1;  /* arrows of Toby's first answer, before their marks and colours */
@@ -18,6 +18,12 @@ html { overflow-y: scroll; scrollbar-gutter: stable; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 .hidden { display: none !important; }
 #app { max-width: 560px; margin: 0 auto; }
+/* one column: the game is no wider than lets the board and the whole "moves by rating" box fit on the screen
+   together (header, players and navigation ~114 px; the board is the width less 56 px, the box 0.68 × the width
+   less 20 px: 114 + 1.68 × width), but never narrower than a phone, which keeps its full width */
+@media (max-width: 699px) and (min-height: 541px) {
+  #game:not(.hidden) { max-width: max(360px, calc((100vh - 114px) / 1.68)); max-width: max(360px, calc((100dvh - 114px) / 1.68)); margin: 0 auto; }
+}
 
 /* overview */
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 3px solid var(--red); }
@@ -63,7 +69,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .gamehead { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 3px solid var(--red); }
 .icon { min-width: 40px; height: 40px; font-size: 22px; border-radius: 8px; }
 .icon:active { background: var(--soft); }
-.boardno { flex: 1; text-align: center; font-weight: 700; }
+.boardno { flex: 1; min-width: 0; text-align: center; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }  /* one line: app.js shortens it when it does not fit */
 .lichess { font-size: 13px; font-weight: 700; color: var(--red); text-decoration: none; padding: 6px 8px; border-radius: 8px; white-space: nowrap; }
 .lichess:active { background: var(--soft); }
 .top-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
@@ -73,15 +79,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .langs button + button { border-left: 1px solid var(--line); }
 .langs button.on { background: var(--red); color: #fff; }
 .player > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* practical chances in words under the board (tap: the bar's bubble) */
-.chances { display: flex; justify-content: center; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; color: var(--muted); padding: 2px 10px 4px; cursor: pointer; font-variant-numeric: tabular-nums; }
-.chances { min-height: 22px; }
-.chances b { color: var(--ink); display: inline-block; min-width: 4ch; }
-.chances b.wait { color: var(--muted); font-weight: 400; }
-.chances .evoff { font-size: 12px; font-style: italic; }
 .player { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; font-size: 14px; }
 .player .clk { font-variant-numeric: tabular-nums; background: var(--soft); padding: 2px 7px; border-radius: 4px; }
 .player.tomove .clk { background: var(--ink); color: #fff; }
+/* the players and the board: one block only on phones in landscape (a column of its own there) */
+.board-col { display: contents; }
 .board-wrap { display: flex; gap: 6px; padding: 0 8px; }
 .bar { position: relative; width: 14px; border-radius: 3px; overflow: hidden; display: flex; flex-direction: column; background: #888; cursor: pointer; }
 .bar .seg { width: 100%; transition: height .4s; }
@@ -112,8 +114,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .state .vari-line .vm { cursor: pointer; padding: 1px 3px; border-radius: 3px; color: var(--ink); }
 .state .vari-line .vm.cur { background: var(--ink); color: #fff; }
 .state .link { color: var(--red); font-weight: 700; text-decoration: underline; font-size: 12px; margin-left: 6px; }
-.bubble { position: absolute; z-index: 20; background: rgba(34, 34, 34, .78); color: #fff; font-size: 13px; padding: 8px 10px; border-radius: 8px; max-width: 230px; line-height: 1.35; pointer-events: none; }
-.bubble { max-width: min(340px, calc(100vw - 24px)); }
+.bubble { position: absolute; z-index: 20; background: rgba(34, 34, 34, .78); color: #fff; font-size: 13px; padding: 8px 10px; border-radius: 8px; max-width: min(340px, calc(100vw - 24px)); line-height: 1.35; pointer-events: none; }
 /* move card: label | bar | 1-0 ½-½ 0-1, one row each for the position before, the move and the best likely move */
 .bubble .card-grid { display: grid; grid-template-columns: auto minmax(64px, 1fr) repeat(3, 2.1em); column-gap: 6px; row-gap: 3px; align-items: center; margin-top: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 250px; }
 .bubble .card-grid .hd { font-size: 10px; color: rgba(255, 255, 255, .6); text-align: right; }
@@ -128,15 +129,25 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .bubble .card-grid .cbar i { display: block; height: 100%; }
 .bubble .card-grid .cbar .w { background: #fafafa; } .bubble .card-grid .cbar .d { background: #9a9a9a; } .bubble .card-grid .cbar .b { background: #111; }
 .bubble .card-grid .guides { position: relative; align-self: stretch; pointer-events: none; }
+.bubble .card-grid .gap { visibility: hidden; }  /* the third row when the move is the best: keeps the card's size */
 .bubble .card-grid .guides i { position: absolute; top: -2px; bottom: -2px; border-left: 1px dashed rgba(255, 255, 255, .45); }
 .bubble .bub-sep { border: 0; border-top: 1px solid rgba(255, 255, 255, .25); margin: 6px 0; }
-.controls { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 2px 8px 0; }
-.controls .icon { height: 32px; min-width: 44px; font-size: 20px; }
-.live { padding: 4px 16px; border-radius: 16px; background: var(--soft); font-weight: 700; font-size: 14px; }
-.live.on { background: var(--red); color: #fff; }
+.controls { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 8px; }
+.controls .icon { height: 28px; min-width: 40px; font-size: 18px; }
+.controls .icon.at { color: var(--line); }  /* » when already at the last move (live) */
+/* small screens (phones, either way round): the moves are one scrolling line inside the navigation, between
+   "previous" and "next" (app.js moves #moves there while STRIP matches); the current move is kept in view */
+.controls .moves { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; align-items: center; padding: 3px 4px;
+  max-height: none; overflow-x: auto; overflow-y: hidden; border: 0; border-radius: 6px; background: var(--soft);
+  white-space: nowrap; scrollbar-width: none; position: relative; font-size: 13px; }
+.controls .moves::-webkit-scrollbar { display: none; }
+.controls .moves { column-gap: 7px; }
+.controls .moves .m { padding: 1px 2px; }
+.controls:has(.moves) { justify-content: stretch; gap: 2px; padding: 2px 6px; }
+.controls:has(.moves) .icon { min-width: 28px; }
 .state:empty { display: none; }
 .state { min-height: 18px; text-align: center; font-size: 12px; color: var(--muted); padding: 0 10px; }
-.ai { margin: 8px 10px; padding: 10px 12px 11px; background: var(--soft); border-left: 3px solid var(--red); border-radius: 6px; }
+.ai { box-sizing: border-box; margin: 8px 10px; padding: 10px 12px 11px; background: var(--soft); border-left: 3px solid var(--red); border-radius: 6px; }
 .ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
 .ai-tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .ai-tab { border: 0; background: #fff; color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
@@ -146,9 +157,12 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* room for about three lines of text, so a note ("writing…") turning into the text moves little below it */
 .ai-body { min-height: 68px; }
 .ai-note { margin: 0; font-size: 14px; color: var(--muted); }
-.ai-tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--red); }
-/* always on its own row under the tabs (flex-basis 100% in the wrapping .ai-head), whatever the width or language */
-.ai-when { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+/* "after 8. f5" beside the title, the ⓘ of "moves by rating" at the end of the row; both move under the title
+   together when the row is too narrow */
+.ai-meta { flex: 1 1 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.ai-when { font-size: 12px; color: var(--muted); }
+.ai-head .info { font-size: 15px; line-height: 1; color: var(--muted); padding: 2px 4px; border-radius: 50%; }
+.ai-head .info.on { color: var(--ink); }
 /* the last move's mark above the coach text: a colored banner for ??, ? and !, a quiet tag for ?! */
 .ai-flag { display: inline-block; margin-bottom: 6px; padding: 3px 10px; border-radius: 4px; font-size: 14px;
   font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #fff; }
@@ -164,9 +178,12 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .ai-lead { font-weight: 700; }
 .ai-text .ai-lead { display: block; font-size: 17px; line-height: 1.3; margin-bottom: 4px; }
 .gside { display: flex; flex-direction: column; }
-.moves { display: flex; flex-wrap: wrap; gap: 2px 4px; padding: 8px 10px; font-size: 14px; max-height: 32vh; overflow-y: auto; border-top: 1px solid var(--line); }
-.moves .n { color: var(--muted); margin-left: 4px; }
-.moves .m { padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+.moves { display: flex; flex-wrap: wrap; gap: 2px 9px; padding: 8px 10px; font-size: 14px; max-height: 32vh; overflow-y: auto; border-top: 1px solid var(--line); }
+/* a move pair close together, a wider gap before the next move number */
+.moves .pair { display: inline-flex; align-items: baseline; white-space: nowrap; }
+.moves .n { color: var(--muted); margin-right: 1px; }
+.moves .m { padding: 2px 3px; border-radius: 4px; cursor: pointer; }
+.moves .res { padding: 2px 0; font-weight: 700; }
 .moves .m.cur { background: var(--ink); color: #fff; }
 .moves .m.inaccuracy { color: var(--m-inaccuracy-text); font-weight: 700; }
 .moves .m.mistake { color: var(--m-mistake); font-weight: 700; }
@@ -174,9 +191,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .moves .m.very_good { color: var(--m-very-good); font-weight: 700; }
 .moves .m.excellent { color: var(--m-excellent-text); font-weight: 700; }
 .moves .m.cur.inaccuracy, .moves .m.cur.mistake, .moves .m.cur.blunder, .moves .m.cur.very_good, .moves .m.cur.excellent { color: #fff; }
-.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 10px; font-size: 11px; color: var(--muted); padding: 2px 10px 4px; }
-.legend > span { white-space: nowrap; }
-/* a mark as a small badge (legend, bubbles, "How our analysis works"): white symbol on the mark's colour.
+/* a mark as a small badge (bubbles, "How our analysis works"): white symbol on the mark's colour.
    Centred on the text with vertical-align: middle (a length would count from the badge's own text baseline, which
    sits low in the 15 px box, so the badge hung below the line); 1 px up to centre on capitals as well. */
 .mk { display: inline-block; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; margin-right: 3px;
@@ -184,8 +199,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   color: #fff; font-size: 10px; font-weight: 800; line-height: 15px; text-align: center; text-shadow: none; }
 .mk.blunder { background: var(--m-blunder); } .mk.mistake { background: var(--m-mistake); } .mk.inaccuracy { background: var(--m-inaccuracy); }
 .mk.very_good { background: var(--m-very-good); } .mk.excellent { background: var(--m-excellent); }
-.sw { display: inline-block; width: 14px; height: 5px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
-.sw.good { background: var(--m-good); }
 /* a dashed arrow above chessground's layers (app.js dashedOnTop) */
 .cg-wrap svg.hb-top { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; z-index: 10; opacity: .85; }
 .credits { max-width: 560px; margin: 0 auto; font-size: 11px; color: var(--muted); padding: 10px 12px 18px; border-top: 1px solid var(--line); }
@@ -202,13 +215,18 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 @media (min-width: 700px) and (min-height: 541px) {
   #app { max-width: none; }
   #overview { max-width: 560px; margin: 0 auto; }
-  #game:not(.hidden) { display: grid; grid-template-columns: minmax(340px, min(820px, calc(100vh - 164px))) 320px;
+  /* the board column: the board + 36 px; the players take 67 px of the height (the header is in the column beside
+     it, app.js placeControls). The column beside it takes the rest of the width, 320 to 440 px */
+  #game:not(.hidden) { display: grid; grid-template-columns: minmax(340px, min(820px, calc(100vh - 67px))) minmax(320px, 440px);
     justify-content: center; gap: 0 14px; align-items: start; }
-  /* beside the board: the moves fill the column from the top, the "moves by rating" panel sits at the bottom, its
-     bottom edge level with the board's (fitSide in app.js sets the column's height), always the same size */
-  .gside { padding-top: 52px; display: flex; flex-direction: column; }
-  .gside .moves { order: 0; flex: 1 1 auto; min-height: 60px; max-height: none; align-content: flex-start; }
-  .gside .ai { order: 1; flex: none; margin: 8px 0 0; height: var(--side-panel, 360px); overflow-y: auto; }
+  /* beside the board: the game header, the moves, the navigation under them, the "moves by rating" panel (one shape in every
+     layout, app.js fitPanel) at the bottom, level with the board's bottom edge (fitSide in app.js sets the column's
+     height) */
+  .gside { display: flex; flex-direction: column; }
+  .gside .gamehead { flex: none; }
+  .gside .moves { flex: 1 1 auto; min-height: 60px; max-height: none; align-content: flex-start; border-top: 0; padding-top: 2px; }
+  .gside .ai { flex: none; margin: 4px 0 0; }
+  .gside .controls { flex: none; padding: 4px 0 0; border-top: 1px solid var(--line); }  /* app.js placeControls */
 }
 @media (min-width: 1100px) and (min-height: 541px) {
   #app { max-width: 1600px; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 0 14px; }
@@ -225,35 +243,33 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   #overview .tabs { grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 5px; }
   #overview .tabs button { font-size: 13px; padding: 6px 3px; }
 }
-/* phones in landscape: the board on the left at the full height of the visible screen, beside it the game header,
-   the players, the chances, the navigation, then the AI coach / by rating and last the moves. The game is exactly as
+/* phones in landscape: the board on the left at the full height of the visible screen with the players above and
+   under it, beside it the game header, the navigation with the moves in one line, then the AI coach / by rating. The game is exactly as
    tall as the visible screen (dvh follows Safari's toolbars) and scrolls inside itself, so the page does not move
    and the board never slides away; the credits stay below it. Side insets keep clear of the notch. */
 @media (orientation: landscape) and (max-height: 540px) {
   #app { max-width: none; }
-  #game:not(.hidden) { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-auto-rows: min-content;
+  #game:not(.hidden) { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-auto-rows: min-content; justify-content: center;
     align-content: start; gap: 0 10px; height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain;
     padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); box-sizing: border-box; }
   .gmain { display: contents; }
   .gmain > *, .gside { grid-column: 2; }
-  .gmain > .board-wrap { grid-column: 1; grid-row: 1 / span 20; align-self: start; position: sticky; top: 0;
-    width: calc(100vh - 12px + 36px); width: min(calc(100dvh - 12px + 36px), calc(100vw - 310px)); padding: 6px 8px; }
+  /* the board column: two player rows of 24 px and 2 px above and under the board; the board's square is the
+     rest of the screen's height (+36 px: the wrap's side padding, the bar and its gap) */
+  .gmain > .board-col { grid-column: 1; grid-row: 1 / span 20; align-self: start; position: sticky; top: 0;
+    display: flex; flex-direction: column;
+    width: calc(100vh - 52px + 36px); width: min(calc(100dvh - 52px + 36px), calc(100vw - 310px)); }
+  .board-col .board-wrap { padding: 2px 8px; }
+  .board-col .player { height: 24px; box-sizing: border-box; padding: 0 8px 0 28px; font-size: 13px; }
+  .board-col .player .clk { padding: 1px 6px; }
   .gamehead { order: 1; padding: 2px 4px; }
   .gamehead .icon { min-width: 34px; }
-  .boardno { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .live { white-space: nowrap; }
-  @media (max-width: 720px) { .lichess span { display: none; } }
-  #p-top { order: 2; padding: 3px 8px; }
-  #p-bottom { order: 3; padding: 3px 8px; }
-  #chances { order: 4; }
+ @media (max-width: 720px) { .lichess span { display: none; } }
   #state { order: 5; }
-  .controls { order: 6; padding-bottom: 2px; }
-  .gside { order: 7; display: flex; flex-direction: column; }
-  .gside .ai { order: 0; margin: 6px 8px; padding: 8px 10px; }
+  .controls { order: 6; }
+  .gside { order: 7; }
+  .gside .ai { margin: 6px 8px 0; padding: 8px 10px; }
   .gside .ai .ai-head { margin-bottom: 2px; }
-  .gside .ai .ai-when { flex-basis: auto; }  /* "after 17... Dc6" beside the title, one line less */
-  .gside .moves { order: 1; max-height: none; overflow: visible; }
-  .legend { order: 8; padding-bottom: 8px; }
   .credits { max-width: none; }
 }
 /* "How our analysis works": collapsed by default, neutral grey (extra help, not main content) */
@@ -269,10 +285,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* beside the board it is as wide as the game (board + moves); with the list of games on the left it spans all three
    columns (280 + 14 + board + 14 + 320 px), so it sits under the analysis as well as under the board */
 @media (min-width: 700px) and (min-height: 541px) {
-  .howto { width: 100%; max-width: calc(334px + max(340px, min(820px, 100vh - 164px))); }
+  .howto { width: 100%; max-width: calc(454px + max(340px, min(820px, 100vh - 67px))); }
 }
 @media (min-width: 1100px) and (min-height: 541px) {
-  .howto { grid-column: 1 / -1; justify-self: start; margin: 12px 0 0; max-width: calc(628px + max(340px, min(820px, 100vh - 164px))); }
+  .howto { grid-column: 1 / -1; justify-self: start; margin: 12px 0 0; max-width: calc(748px + max(340px, min(820px, 100vh - 67px))); }
 }
 @media (orientation: landscape) and (max-height: 540px) { .howto { max-width: none; margin: 12px 10px 0; } }
 
@@ -282,15 +298,13 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .credits p { margin: 0; }
 .credits p + p { margin-top: 2px; }
 .credits span + span::before { content: "·"; margin: 0 6px; }
+.credits #credit-engine.hidden + span::before { content: none; }  /* no Stockfish without the AI coach */
 .credits a { text-decoration: none; border-bottom: 1px dotted currentColor; }
 .credits a:hover { color: var(--red); }
 
-/* "moves by rating" graph panel (opened from an arrow bubble) */
-.byr-sub { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
-.byr-sub .info { font-size: 14px; line-height: 1; color: var(--muted); padding: 2px 4px; border-radius: 50%; }
-.byr-sub .info.on { color: var(--ink); }
+/* "moves by rating" graph panel */
 .byr-info { font-size: 12.5px; line-height: 1.45; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 4px 0 2px; }
-.byr-svg { width: 100%; height: auto; display: block; margin-top: 4px; cursor: crosshair; touch-action: manipulation; }
+.byr-svg { width: 100%; height: auto; display: block; margin: 4px auto 0; cursor: crosshair; touch-action: manipulation; }
 .byr-grid { stroke: #eee; stroke-width: 1; }
 .byr-ax { font-size: 12px; fill: #888; }
 .byr-mark { stroke: #555; stroke-width: 1; stroke-dasharray: 3 3; }
@@ -302,10 +316,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .byr-focus { font-size: 13px; line-height: 1.5; margin-top: 4px; }
 .byr-val { font-size: 12px; font-weight: 700; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
 .ai .muted { color: var(--muted); }
-.ai .small { font-size: 11px; }
 
 /* tap bubble: compact head line, slightly see-through so the board stays visible */
 .bubble .bub-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .bubble .bub-head b { font-size: 15px; }
-.bubble .eng { font-size: 12px; font-weight: 600; }
 .bubble { text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }

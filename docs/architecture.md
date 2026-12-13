@@ -133,7 +133,8 @@ chances for these two players with these clocks (Toby), never by Stockfish's eva
   per-move W/D/L in its deepened block. A played move Toby did not list gets Toby's chances in the position after it
   (`after: true`).
 - **The best option** B is the best likely move: the listed move with the highest value among those chosen by at least
-  `BEST_MIN_P` (2%) of players at this level, and the likeliest move.
+  `BEST_MIN_P` (2%) of players at this level, and the likeliest move. The answer names it (`best`, its uci), so the
+  page does not repeat the rule. Demo packs made before 13. 12. 2026 get it when they are loaded.
 - **Marks** (`constants.MARKS`): ?!, ?, ?? when a move gives away at least 5, 10, 15 points of expected score against
   B (the thresholds Lichess uses on its winning-chances scale). A move most players of this rating choose is marked
   too if it throws chances away; one that hardly changes the practical result is not. From half-move `PRAISE_MIN_PLY`
@@ -149,8 +150,8 @@ chances for these two players with these clocks (Toby), never by Stockfish's eva
   dashed grey arrow.
 - **Bubbles** show Toby's numbers only, nothing is computed for them. A tapped arrow: the move, how many players at
   this level choose it (`<1%` for a played move Toby did not list) and its mark, then a table of chances in White's
-  view (1-0, ½-½, 0-1) with a bar per row: the position before the move, the move, and B (left out when the move is
-  B; the move's row is then labelled "Best"). No sentences. The piece that just moved (or its badge) opens the same
+  view (1-0, ½-½, 0-1) with a bar per row: the position before the move, the move, and B (when the move is B, its
+  row is labelled "Best" and the third row stays empty, so the card does not change size). No sentences. The piece that just moved (or its badge) opens the same
   card as the arrow of that move in the position before it. The bar: the chances and the chance of a mistake.
 
 Toby's printed "score cp" is its own W/D/L turned into centipawns, not a Stockfish value (Toby's source,
@@ -306,8 +307,9 @@ only panel under the board, without tabs, and no coach text, search or model cal
   `DEMO_FINAL_S` seconds and starts again. Meanwhile the clock of the player to move runs `1 / speed` seconds per
   second. Clock recalculation is off.
 - **Pack.** `<games>.v3.pack.json.gz` beside the PGN holds every position's Toby analysis (both blocks' moves,
-  regraded with the current rules), the "moves by rating" curves and the AI coach texts in every interface language.
-  Nothing is computed while the demo loops and nothing costs money.
+  regraded with the current rules), and the "moves by rating" curves; the AI coach texts only if `demo ai` was run (the pack in the
+  repository has none: the coach is off by default). Nothing is computed while the demo loops and nothing costs money,
+  unless the AI coach is turned on: it then writes its texts live.
 - **Delays.** A new position's first block is shown after `DEMO_FIRST_DELAY`, the deepened one `DEMO_DEEP_DELAY`
   later, a coach text `DEMO_AI_DELAY` after it is asked for, as on a live server.
 - **Making a pack** (on a strong machine):

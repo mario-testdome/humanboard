@@ -27,7 +27,7 @@ import chess
 import chess.pgn
 
 from . import constants as C
-from .grading import first_view
+from .grading import best_option, first_view
 from .ingest import game_event
 from .state import Tournament, parse_pgn_game
 
@@ -146,6 +146,11 @@ class DemoPlayer:
         self.games = [ReplayGame(g, text) for g, text in games]
         for rg in self.games:
             rg.store = {int(p): a for p, a in (by_moves.get(tuple(rg.moves)) or {}).items()}
+            for a in rg.store.values():  # packs made before grading named the best likely move (13. 12. 2026)
+                t = a.get("toby")
+                if t and t.get("final") and "best" not in t:
+                    b = best_option(t)
+                    t["best"] = b["uci"] if b else None
         self.by_key = {}  # game key -> ReplayGame
         analyser.demo_entry = self.entry
         missing =sum(1 for g in self.games if not g.store)

@@ -93,7 +93,7 @@ file, `app/settings.toml`; `bash setup.sh` asks them again, and running the scri
 [docs/install.md](docs/install.md).
 
 **Demo.** Without a tournament, the setup can start a demo instead (`sudo bash deploy/docker-server.sh demo`):
-eight games of New Zagreb Classic 2026 replayed in a loop, with their analysis and AI coach texts computed in
+eight games of New Zagreb Classic 2026 replayed in a loop, with their analysis computed in
 advance, for getting a feel for the page. It runs on the smallest server ([sizing](docs/install.md#choosing-a-server), [settings](docs/configuration.md#demo)).
 
 ## Documentation

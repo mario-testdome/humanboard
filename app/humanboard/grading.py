@@ -91,8 +91,9 @@ def grade(res, white_to_move, ply=None):
     it throws chances away. A move with drop < MARKS[0] that scores PRAISE[0] / PRAISE[1] more than the position's
     average (what players of this rating score here) gets ! / !!, from half-move PRAISE_MIN_PLY on.
     Arrow class: mistake (? or ??), dubious (?!) or good. Minefield (mine) = probability on ? and ?? moves, i.e. the
-    chance the mover goes wrong."""
+    chance the mover goes wrong. res["best"] = B's uci (None without values)."""
     b = best_option(res)
+    res["best"] = b["uci"] if b else None  # the page's move card compares with it (no second copy of the rule there)
     avg = average(res)
     pl = res.get("played")
     mine = 0.0

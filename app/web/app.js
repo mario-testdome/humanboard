@@ -172,7 +172,7 @@ function gameKeysSorted() {
 /* ---------- move quality (arrows, tags) ---------- */
 // Mark of the move played from ply p (the move leading to ply p+1), on the scale of practical chances, computed by
 // the server (grading.grade): ?! ? ?? by how much of the expected score the move gives away compared with the
-// best option the player had; ! and !! for a move that keeps the chances and scores clearly more than what players
+// best likely move (Toby's t.best); ! and !! for a move that keeps the chances and scores clearly more than what players
 // of this rating manage here on average. Never from Stockfish.
 const MARK = { inaccuracy: "?!", mistake: "?", blunder: "??", very_good: "!", excellent: "!!" };
 const MARK_ICON = { blunder: "😱", mistake: "😬", very_good: "💡", excellent: "💎" };  // key moments; an inaccuracy stays calm
@@ -247,6 +247,11 @@ function connect() {
   es.addEventListener("row", (e) => onGame(JSON.parse(e.data)));      // list row only (no moves)
   es.addEventListener("rowa", (e) => onRowAnalysis(JSON.parse(e.data)));
 }
+// A page kept in the back-forward cache would keep its stream open; over HTTP/1.1 a browser has only 6 connections
+// per server, so a few such pages left new requests waiting for ever ("Loading…"). Closed on leaving, opened again
+// (with a fresh snapshot) on coming back.
+window.addEventListener("pagehide", () => { if (es) { es.close(); es = null; sseId = null; } });
+window.addEventListener("pageshow", (e) => { if (e.persisted && !es) connect(); });
 // The server sends each client only what its screen shows: rows of the listed group (all while searching) in the
 // round shown, and everything about the open game. Sent again whenever that changes.
 let sseId = null, subSig = "";
@@ -482,9 +487,14 @@ function setView(ply) {
 }
 
 function renderGame() {
+  placeControls();
   const f = G.full[G.cur], s = G.games[G.cur];
   if (!s) { $("state").textContent = tx("gameNotFound"); return; }
-  $("board-label").textContent = tx("boardLabel", { group: groupLabel(s.group), n: s.board });  // the round is in the round picker above
+  // the round is in the round picker above; where the full label does not fit (a narrow column beside the board),
+  // the board number alone: "Open A · 2"
+  const lab = $("board-label"), full = tx("boardLabel", { group: groupLabel(s.group), n: s.board });
+  lab.textContent = full; lab.title = full;
+  if (lab.scrollWidth > lab.clientWidth + 1) lab.textContent = tx("boardLabelShort", { group: groupLabel(s.group), n: s.board });
   const url = (f && f.url) || s.url;
   $("lichess").classList.toggle("hidden", !url);
   if (url) $("lichess").href = url;
@@ -519,17 +529,15 @@ function renderGame() {
   drawBoard(inLine ? v.line[v.idx - 1].fen : fen, lastUci, boardShapes(over ? null : a, lastUci, tag));
   const fin = a && a.toby && a.toby.final ? a.toby : null;  // the deepened answer: chances, marks, colours
   drawBar(fin);
-  setHtml("chances", chancesHtml(fin, inLine));
   $("board-box").classList.toggle("mine", !!(fin && fin.mine >= G.cfg.glow && !over));
 
-  const isLive = G.view == null;
-  $("live").classList.toggle("on", isLive && f.result === "*");
-  $("live").textContent = f.result && f.result !== "*" ? (isLive ? f.result.replace(/1\/2/g, "½") : tx("end")) : tx("liveBtn");
+  // » goes to the last move, which in a game in progress is following it live; greyed when already there
+  $("last").classList.toggle("at", G.view == null && !v);
 
   let st = "";
   if (v) st = `<span class="vari-line">${esc(tx("yourLine"))} ${variText(v)}</span> <button id="vari-exit" class="link">${esc(tx("backToGame"))}</button>`;
-  else if (over) st = esc(tx("gameOver", { r: f.result.replace(/1\/2/g, "½") }));
-  // (results still being computed show as "…" in the chances row, not here: this row would come and go)
+  // (a finished game's result is on the Live button; chances still being computed show as the hatched bar, not
+  // here: this row would come and go)
   setHtml("state", st);
 
   // one panel under the board: AI coach text or the "moves by rating" graph, whichever tab the viewer chose;
@@ -545,10 +553,15 @@ function renderGame() {
     ? `<span class="ai-tab on solo">${esc(tx("tabRating"))}</span>`
     : `<button class="ai-tab${G.tab === "coach" ? " on" : ""}" data-tab="coach">${esc(tx("tabCoach"))}</button>` +
       `<button class="ai-tab${G.tab === "rating" ? " on" : ""}" data-tab="rating">${esc(tx("tabRating"))}</button>`) +
-    `</span><span class="ai-when">${after}</span></div>`;
+    `</span><span class="ai-meta"><span class="ai-when">${after}</span>` +
+    // ⓘ of "moves by rating": what the graph shows and why it can differ from the board (no clock in it)
+    (G.tab === "rating" && !inLine ? `<button class="info${G.byrInfo ? " on" : ""}" aria-expanded="${!!G.byrInfo}" ` +
+      `aria-label="${esc(tx("byrInfoAria"))}">ⓘ</button>` : "") + `</span></div>`;
   const coach = a && a[coachKey()];
+  $("ai").classList.remove("hidden");
+  fitPanel(G.tab === "rating" && !inLine);  // the box's size first: the graph is drawn to fit it
   let body;
-  if (inLine) body = `<p class="ai-note">${esc(tx("lineNote"))}</p>`;  // viewers' lines: no analysis
+  if (inLine) body = `<p class="ai-note">${esc(tx(G.cfg.coach === false ? "lineNoteNoCoach" : "lineNote"))}</p>`;  // viewers' lines: no analysis
   else if (G.tab === "rating") body = byRatingHtml();
   else if (coach && coach.text) {
     // a quiet text gets a small grey "No big change" flag where the mark's flag goes
@@ -557,16 +570,15 @@ function renderGame() {
   }
   else if (over && !a) body = `<p class="ai-note">${esc(tx("gameOverShort"))}</p>`;
   else body = `<p class="ai-note">${esc(G.coachNote[G.curFen] || tx("writing"))}</p>`;
-  $("ai").classList.remove("hidden");
   setHtml("ai", tabs + `<div class="ai-body">${body}</div>`);
   if (!inLine && G.tab === "coach" && !coach && !(over && !a)) requestCoach(f, ply);
   if (!inLine && G.tab === "rating") requestByRating();
 
+  fitSide();  // first: the move list's height decides whether the current move is in view
   renderMoves(f, ply);
-  fitSide();
 }
 // Beside the board (two or three columns): the side column ends level with the board's bottom edge, so the moves
-// above take what the fixed-size panel leaves and the panel's bottom lines up with the board.
+// take what the panel under them leaves and the panel's bottom lines up with the board.
 const SIDE = matchMedia("(min-width: 700px) and (min-height: 541px)");
 const LAND = matchMedia("(orientation: landscape) and (max-height: 540px)");  // as style.css's phone landscape
 function fitSide() {
@@ -576,21 +588,87 @@ function fitSide() {
   const b = $("board-box").getBoundingClientRect(), s = side.getBoundingClientRect();
   side.style.height = `${Math.max(0, Math.round(b.bottom - s.top))}px`;
 }
+// The "moves by rating" box has one shape in every layout: its height is PANEL_RATIO × its width. It is as wide as its
+// column; on a phone on its side, where it must not reach below the board's bottom edge, it gets narrower instead
+// (as tall as the room down to that edge), so it lines up with the board whenever the column is wide enough.
+const PANEL_RATIO = 0.68;
+function fitPanel(on) {
+  const ai = $("ai"), game = $("game");
+  ai.style.width = ai.style.height = game.style.gridTemplateColumns = "";
+  if (!on) return;
+  const w0 = ai.getBoundingClientRect().width;
+  let w = w0, h = w * PANEL_RATIO;
+  if (LAND.matches) {
+    const g = game.getBoundingClientRect(), b = $("board-box").getBoundingClientRect();
+    const room = b.bottom - g.top - (ai.getBoundingClientRect().top - g.top + game.scrollTop);
+    if (h > room) { h = Math.max(160, room); w = h / PANEL_RATIO; }
+    // a narrower box narrows its whole column (header and navigation too); the board and the column are then
+    // centred together (style.css: justify-content), the spare width on the screen's edges
+    if (w < w0 - 1) {
+      const m = parseFloat(getComputedStyle(ai).marginLeft) + parseFloat(getComputedStyle(ai).marginRight);
+      game.style.gridTemplateColumns = `auto ${Math.round(w + m)}px`;
+    }
+  } else if (w < w0 - 1) ai.style.width = `${Math.round(w)}px`;
+  ai.style.height = `${Math.round(h)}px`;
+}
+
+// Phones (portrait or landscape): the moves are one scrolling line inside the navigation, between "previous" and
+// "next"; elsewhere a wrapped list above the "moves by rating" panel. The same element moves (style.css: .controls .moves).
+const STRIP = matchMedia("(max-width: 699px), (orientation: landscape) and (max-height: 540px)");
+// beside the board the moves go above the navigation (which is in the side column there), else above the panel
+const anchorOfMoves = () => {
+  const c = document.querySelector(".controls");
+  return c.parentElement.classList.contains("gside") ? c : $("ai");
+};
+function placeMoves() {
+  const box = $("moves"), inStrip = box.parentElement.classList.contains("controls");
+  if (STRIP.matches && !inStrip) $("next").before(box);
+  else if (!STRIP.matches && !inStrip && box.nextElementSibling === anchorOfMoves()) return;
+  else if (!STRIP.matches) anchorOfMoves().before(box);
+  else return;
+  box.dataset.key = "";  // scroll to the current move again in its new place
+}
+STRIP.addEventListener("change", () => { placeMoves(); scheduleRender(); });
+// Beside the board (laptops) the game header tops the side column and the navigation sits in it right under the
+// moves it steps through, above the "moves by rating" panel, so the board column is only the players and the board;
+// elsewhere both are in the board column (header on top, navigation under the board). The same elements move.
+function placeControls() {
+  const c = document.querySelector(".controls"), head = document.querySelector(".gamehead");
+  const side = document.querySelector(".gside"), main = document.querySelector(".gmain");
+  const inSide = c.parentElement === side;
+  if (SIDE.matches && !inSide) { $("ai").before(c); side.prepend(head); }
+  else if (!SIDE.matches && inSide) { main.append(c); main.prepend(head); }
+}
+SIDE.addEventListener("change", () => { placeControls(); scheduleRender(); });
 
 function renderMoves(f, ply) {
+  placeMoves();
   let h = "";
+  // a move number with both its moves is one piece that never breaks across lines
   f.moves.forEach((m, i) => {
-    if (i % 2 === 0) h += `<span class="n">${i / 2 + 1}.</span>`;
+    if (i % 2 === 0) h += `${i ? "</span>" : ""}<span class="pair"><span class="n">${i / 2 + 1}.</span>`;
     const tag = playedTag(f, i);
     const mark = MARK[tag] || "";
     h += `<span class="m${i + 1 === ply ? " cur" : ""}${mark ? " " + tag : ""}" data-p="${i + 1}">${esc(ps(m.san))}${mark}</span>`;
   });
+  if (f.moves.length) h += "</span>";
   if (!f.moves.length) h = `<span class="n">${esc(tx("noMoves"))}</span>`;
+  else if (f.result && f.result !== "*") h += `<span class="res">${esc(f.result.replace(/1\/2/g, "½"))}</span>`;
   const box = $("moves");
-  const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  // a game just opened shows its current move; later the list follows the game only while it is scrolled to the end
+  const fresh = box.dataset.key !== f.key;
+  box.dataset.key = f.key;
+  const line = STRIP.matches;
+  const atEnd = line ? box.scrollLeft + box.clientWidth >= box.scrollWidth - 30
+    : box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
   setHtml("moves", h);
   const cur = box.querySelector(".cur");
-  if (cur && (G.view != null || atEnd)) {  // scroll the move list only, never the page
+  if (line) {  // one line: the current move in the middle (the line's own scroll only, never the page)
+    if (cur && (fresh || G.view != null || atEnd)) box.scrollLeft = cur.offsetLeft - (box.clientWidth - cur.offsetWidth) / 2;
+    else if (!cur && (fresh || atEnd)) box.scrollLeft = G.view === 0 ? 0 : box.scrollWidth;
+    return;
+  }
+  if (cur && (fresh || G.view != null || atEnd)) {  // scroll the move list only, never the page
     const top = cur.offsetTop - box.offsetTop, bottom = top + cur.offsetHeight;
     if (top < box.scrollTop) box.scrollTop = top - 4;
     else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight + 4;
@@ -787,28 +865,15 @@ function showBubble(html, x, y) {
   b.style.left = Math.max(4, Math.min(box.width - bw - 4, x - bw / 2)) + "px";
   b.style.top = (y - bh - 14 > 0 ? y - bh - 14 : y + 18) + "px";
 }
-// Practical chances in words under the board (tap: the bar's bubble). Always the same row, with "…" until Toby's
-// deepened answer is there, so nothing under it moves when results arrive. A viewer's own line: a short note.
-function chancesHtml(t, inLine) {
-  if (inLine) return `<span class="evoff">${esc(tx("lineShort"))}</span>`;
-  const wait = `<b class="wait" title="${esc(tx("analysing"))}">…</b>`;
-  const v = (i) => (t ? `<b>${pct(t.wdl[i])}</b>` : wait);
-  return `<span>${esc(tx("white"))} ${v(0)}</span><span>${esc(tx("draw"))} ${v(1)}</span><span>${esc(tx("black"))} ${v(2)}</span>`;
-}
-// The best likely move, as the server's grading.best_option: the highest expected score among the listed moves
-// chosen by at least cfg.arrowMinP of players, or the likeliest move.
-function bestLikely(t) {
-  return t.moves.filter((x, i) => x.es != null && x.wdl && (i === 0 || x.p >= (G.cfg.arrowMinP ?? 0.02)))
-    .reduce((b, x) => (!b || x.es > b.es ? x : b), null);
-}
 // One card for a move, the same for a tapped arrow and for the move that was played (which is the arrow of the
 // position before it). Toby's numbers only, no sentences: a header (mark, move, how many players at this level
 // choose it) and a small table of chances in White's view: the position before the move, the move, and the best
-// likely move (left out when the move is the best). Before Toby's deepened answer: the same rows, waiting.
+// likely move (t.best, named by the server's grading; when the move is the best, its row says so and the third row
+// stays empty, so the card keeps its size). Before Toby's deepened answer: the same rows, waiting.
 // t = Toby's answer for the position before the move; m = the move ({uci, san, p?, wdl?, mark?}); mover = player.
 function moveCard(t, m, mover) {
   const ready = !!(t && t.final && t.moves);
-  const best = ready ? bestLikely(t) : null;
+  const best = ready && t.best ? t.moves.find((x) => x.uci === t.best && x.wdl) || null : null;
   const isBest = !!best && best.uci === m.uci;
   const share = m.p != null ? pct(m.p) : "<1%";
   let h = `<div class="bub-head"><b>${markBadge(m.mark)}${esc(ps(m.san))}</b> <span class="muted">${esc(tx("ofPlayers", { p: share, elo: mover.elo_eff }))}</span></div>`;
@@ -817,6 +882,7 @@ function moveCard(t, m, mover) {
     { label: isBest ? bestLabel(m) : ps(m.san), wdl: ready ? m.wdl : null, cls: "this", mark: m.mark }];
   if (!ready) rows.push({ label: tx("cardBest"), wdl: null, cls: "dim" });
   else if (best && !isBest) rows.push({ label: bestLabel(best), wdl: best.wdl, cls: "dim" });
+  else rows.push({ label: "", wdl: null, cls: "dim gap" });  // an empty row: the card does not shrink
   const n = (x, i) => (x ? `${Math.round(x[i] * 100)}` : "…");
   let g = `<span class="hd" style="grid-row:1;grid-column:3">1-0</span><span class="hd" style="grid-row:1;grid-column:4">½-½</span>` +
     `<span class="hd" style="grid-row:1;grid-column:5">0-1</span>`;
@@ -831,7 +897,8 @@ function moveCard(t, m, mover) {
   });
   // faint guides at the move's White|draw and draw|Black boundaries, through every row
   const mw = rows[1].wdl;
-  if (mw) g += `<span class="guides" style="grid-row:2 / ${rows.length + 2};grid-column:2">` +
+  const shown = rows.filter((r) => !r.cls.includes("gap")).length;
+  if (mw) g += `<span class="guides" style="grid-row:2 / ${shown + 2};grid-column:2">` +
     `<i style="left:${(mw[0] * 100).toFixed(1)}%"></i><i style="left:${((mw[0] + mw[1]) * 100).toFixed(1)}%"></i></span>`;
   return h + `<div class="card-grid">${g}</div>`;
 }
@@ -917,7 +984,7 @@ function onPanelClick(e) {
     G.tab = t.dataset.tab; setPref("tab", G.tab);
     scheduleRender(); return;
   }
-  if (e.target.closest(".byr-sub .info")) { G.byrInfo = !G.byrInfo; scheduleRender(); return; }
+  if (e.target.closest(".ai-head .info")) { G.byrInfo = !G.byrInfo; scheduleRender(); return; }
   const svg = e.target.closest("svg.byr-svg");
   if (svg && BYR.data && BYR.fen === G.curFen) {
     // a move's line or name: focus on that move (again: back to all moves)
@@ -958,18 +1025,19 @@ function byRatingHtml() {
   const f = G.full[G.cur];
   const whiteToMove = G.curFen.split(" ")[1] === "w";
   const mover = f && (whiteToMove ? f.white : f.black), opp = f && (whiteToMove ? f.black : f.white);
-  // ⓘ: why the graph and the board can differ (no clock here; both ratings and clocks on the board)
-  let h = `<div class="byr-sub muted"><span>${esc(tx("byrSub"))}</span><button class="info${G.byrInfo ? " on" : ""}" ` +
-    `aria-expanded="${!!G.byrInfo}" aria-label="${esc(tx("byrInfoAria"))}">ⓘ</button></div>` +
-    (G.byrInfo ? `<div class="byr-info">${esc(tx("byrInfo"))}</div>` : "");
+  // the ⓘ in the panel's header opens what the graph shows and why it can differ from the board (no clock here)
+  let h = G.byrInfo ? `<div class="byr-info">${esc(tx("byrInfo"))}</div>` : "";
   // drawn at the panel's real width (1 unit = 1 px), so the text stays readable in a narrow column
-  const box = $("ai"), W = Math.max(280, Math.min(640, Math.round((box.clientWidth || 360) - 26)));
-  let H = Math.round(Math.max(200, Math.min(280, W * 0.62)));
-  if (LAND.matches) {  // phone on its side: as low as needed for the whole panel to fit beside the board unscrolled
-    const game = $("game"), cur = box.querySelector(".byr-svg, .byr-wait");
-    const chrome = cur ? box.offsetHeight - cur.getBoundingClientRect().height : 90;
-    const top = box.getBoundingClientRect().top - game.getBoundingClientRect().top + game.scrollTop;
-    H = Math.round(Math.max(120, Math.min(H, game.clientHeight - top - chrome - 8)));
+  const box = $("ai");
+  let W = Math.max(280, Math.min(640, Math.round((box.clientWidth || 360) - 26)));
+  // the box has its size (fitPanel): the graph takes its height less the header and padding
+  let H = Math.round(W * 0.6);
+  if (box.style.height) {
+    const cur = box.querySelector(".byr-svg, .byr-wait"), body = box.querySelector(".ai-body");
+    const pad = parseFloat(getComputedStyle(box).paddingBottom) || 0;
+    const chrome = cur && body ? body.getBoundingClientRect().bottom - box.getBoundingClientRect().top + pad -
+      cur.getBoundingClientRect().height : 80;
+    H = Math.round(Math.max(100, box.clientHeight - chrome - 2));
   }
   const L = 40, R = 70, T = 18, B = 26;
   // a note takes the graph's place at the graph's height, so the panel keeps its size while it loads
@@ -1050,7 +1118,7 @@ function byRatingHtml() {
         `class="byr-val" fill="${colourOf[v.i]}">${pct(v.p)}</text>`;
     });
   }
-  h += `<svg class="byr-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Moves by rating">${s}</svg>`;
+  h += `<svg class="byr-svg" style="max-width:${W}px" viewBox="0 0 ${W} ${H}" role="img" aria-label="Moves by rating">${s}</svg>`;
   if (fi >= 0) h += `<div class="byr-focus">${byrFocusText(moves, fi, grid, colourOf[fi])}</div>`;
   return h;
 }
@@ -1110,18 +1178,26 @@ function arrowsAt(e) {
   }
   return best ? [best] : [];
 }
-// Tap on the bar or the chances row: the practical chances and the chance of a mistake now.
+// Tap on the bar: the practical chances and the chance of a mistake now.
 function barBubble() {
   const t = G.curA && G.curA.toby;
   let h = `<b>${esc(tx("practicalChances"))}</b>`;
-  if (G.vari && G.vari.idx) h += `<br>${esc(tx("lineNote"))}`;
+  if (G.vari && G.vari.idx) h += `<br>${esc(tx(G.cfg.coach === false ? "lineNoteNoCoach" : "lineNote"))}`;
   else if (t && t.final) h += `<br>${esc(tx("white"))} ${pct(t.wdl[0])} · ${esc(tx("draw"))} ${pct(t.wdl[1])} · ${esc(tx("black"))} ${pct(t.wdl[2])}<br><small>${esc(tx("forThese"))}</small><br>${esc(tx("chanceMistake", { p: pct(t.mine) }))}`;
   else h += `<br>${esc(tx("coming"))}`;
   showBubble(h, 20, 30);
 }
 
 /* ---------- render + events ---------- */
+// Without the AI coach ([ai_coach] enabled = off) Stockfish is not used: the help text and the credits say only
+// what the page shows.
+function renderCoachOff() {
+  const off = G.cfg.coach === false, h4 = $("how4"), k = off ? "how4NoCoach" : "how4";
+  if (h4.dataset.i18nHtml !== k) { h4.dataset.i18nHtml = k; h4.innerHTML = tx(k); }
+  $("credit-engine").classList.toggle("hidden", off);
+}
 function render() {
+  renderCoachOff();
   renderOverview();
   const inGame = !!G.cur;
   $("game").classList.toggle("hidden", !inGame);
@@ -1155,7 +1231,7 @@ function bind() {
   $("first").addEventListener("click", () => f() && setView(0));
   $("prev").addEventListener("click", () => nav(-1));
   $("next").addEventListener("click", () => nav(1));
-  $("live").addEventListener("click", () => { G.view = null; G.vari = null; $("bubble").classList.add("hidden"); scheduleRender(); });
+  $("last").addEventListener("click", () => { G.view = null; G.vari = null; $("bubble").classList.add("hidden"); scheduleRender(); });
   $("state").addEventListener("click", (e) => {
     if (e.target.id === "vari-exit") {
       if (G.vari && G.vari.wasLive) G.view = null;  // back to following the game live
@@ -1164,17 +1240,15 @@ function bind() {
     const m = e.target.closest(".vm");
     if (m && G.vari) { G.vari.idx = +m.dataset.i; scheduleRender(); }
   });
-  $("flip").addEventListener("click", () => { G.flipped = !G.flipped; scheduleRender(); });
   $("moves").addEventListener("click", (e) => { const m = e.target.closest(".m"); if (m) setView(+m.dataset.p); });
   $("bar").addEventListener("click", barBubble);
-  $("chances").addEventListener("click", (e) => { e.stopPropagation(); barBubble(); });
   $("ai").addEventListener("click", onPanelClick);
   // an open bubble closes with a tap anywhere; a tap on the board or the bar then only closes it (no new bubble)
   document.addEventListener("click", (e) => {
     const b = $("bubble");
     if (b.classList.contains("hidden") || e.target.closest("#bubble")) return;
     b.classList.add("hidden");
-    if (e.target.closest("#board-box, #bar, #chances")) e.stopPropagation();
+    if (e.target.closest("#board-box, #bar")) e.stopPropagation();
   }, true);
   // board: tap an arrow or the piece that just moved for its numbers; swipe for moves
   const box = $("board-box");
