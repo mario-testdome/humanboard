@@ -277,7 +277,7 @@ async def build_async(cfg, games_path, out_path):
         rg = ReplayGame(group, text)
         g = None
         for ply in range(rg.length + 1):
-            g, _, _ = t.upsert(0, {"group": group}, rg.text(ply))
+            g, _, _ = t.upsert(0, {"group": group}, rg.text(ply), rg.round)  # the round as in the demo (game key)
             g.move_at = None  # Toby gets the clocks of the position exactly (no thinking time running)
             counter["n"] += 1
             if chess.Board(g.fens[ply]).is_game_over(claim_draw=False):
@@ -374,7 +374,7 @@ async def ai_async(cfg, games_path, limit_usd, redo=False, only=None):
         if only is not None and gi not in only:
             continue
         rg = ReplayGame(pg["group"], pg["pgn"], pg["analysis"])
-        g, _, _ = t.upsert(0, {"group": pg["group"]}, rg.text(rg.length))
+        g, _, _ = t.upsert(0, {"group": pg["group"]}, rg.text(rg.length), rg.round)
         g.move_at = None
         g.analysis = rg.store  # the same dicts as in the pack: texts land in the pack
         todo = [(ply, a) for ply, a in sorted(rg.store.items())

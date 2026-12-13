@@ -484,7 +484,7 @@ function setView(ply) {
 function renderGame() {
   const f = G.full[G.cur], s = G.games[G.cur];
   if (!s) { $("state").textContent = tx("gameNotFound"); return; }
-  $("board-label").textContent = tx(G.rounds.length > 1 ? "boardLabelRound" : "boardLabel", { group: groupLabel(s.group), n: s.board, r: s.round });
+  $("board-label").textContent = tx("boardLabel", { group: groupLabel(s.group), n: s.board });  // the round is in the round picker above
   const url = (f && f.url) || s.url;
   $("lichess").classList.toggle("hidden", !url);
   if (url) $("lichess").href = url;

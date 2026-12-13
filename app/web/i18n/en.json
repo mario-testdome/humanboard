@@ -34,7 +34,6 @@
   "gameNotFound": "Game not found.",
   "loading": "Loading…",
   "boardLabel": "{group} · Board {n}",
-  "boardLabelRound": "R{r} · {group} · Board {n}",
   "legGood": "good",
   "legMistake": "mistake",
   "yourLine": "Your line:",

@@ -34,7 +34,6 @@
   "gameNotFound": "Partija nije pronađena.",
   "loading": "Učitavanje…",
   "boardLabel": "{group} · ploča {n}",
-  "boardLabelRound": "K{r} · {group} · ploča {n}",
   "legGood": "dobar",
   "legMistake": "greška",
   "yourLine": "Tvoja linija:",
