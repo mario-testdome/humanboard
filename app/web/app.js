@@ -795,47 +795,65 @@ function chancesHtml(t, inLine) {
   const v = (i) => (t ? `<b>${pct(t.wdl[i])}</b>` : wait);
   return `<span>${esc(tx("white"))} ${v(0)}</span><span>${esc(tx("draw"))} ${v(1)}</span><span>${esc(tx("black"))} ${v(2)}</span>`;
 }
-// Bubbles show Toby's numbers only, nothing computed for them. A tapped arrow: the move, how many players at this
-// level choose it, and with the deepened answer its chances after it and its mark.
+// The best likely move, as the server's grading.best_option: the highest expected score among the listed moves
+// chosen by at least cfg.arrowMinP of players, or the likeliest move.
+function bestLikely(t) {
+  return t.moves.filter((x, i) => x.es != null && x.wdl && (i === 0 || x.p >= (G.cfg.arrowMinP ?? 0.02)))
+    .reduce((b, x) => (!b || x.es > b.es ? x : b), null);
+}
+// One card for a move, the same for a tapped arrow and for the move that was played (which is the arrow of the
+// position before it). Toby's numbers only, no sentences: a header (mark, move, how many players at this level
+// choose it) and a small table of chances in White's view: the position before the move, the move, and the best
+// likely move (left out when the move is the best). Before Toby's deepened answer: the same rows, waiting.
+// t = Toby's answer for the position before the move; m = the move ({uci, san, p?, wdl?, mark?}); mover = player.
+function moveCard(t, m, mover) {
+  const ready = !!(t && t.final && t.moves);
+  const best = ready ? bestLikely(t) : null;
+  const isBest = !!best && best.uci === m.uci;
+  const share = m.p != null ? pct(m.p) : "<1%";
+  let h = `<div class="bub-head"><b>${markBadge(m.mark)}${esc(ps(m.san))}</b> <span class="muted">${esc(tx("ofPlayers", { p: share, elo: mover.elo_eff }))}</span></div>`;
+  const bestLabel = (x) => `${tx("cardBest")} ${ps(x.san)}`;
+  const rows = [{ label: tx("cardBefore"), wdl: ready ? t.wdl : null, cls: "dim" },
+    { label: isBest ? bestLabel(m) : ps(m.san), wdl: ready ? m.wdl : null, cls: "this", mark: m.mark }];
+  if (!ready) rows.push({ label: tx("cardBest"), wdl: null, cls: "dim" });
+  else if (best && !isBest) rows.push({ label: bestLabel(best), wdl: best.wdl, cls: "dim" });
+  const n = (x, i) => (x ? `${Math.round(x[i] * 100)}` : "…");
+  let g = `<span class="hd" style="grid-row:1;grid-column:3">1-0</span><span class="hd" style="grid-row:1;grid-column:4">½-½</span>` +
+    `<span class="hd" style="grid-row:1;grid-column:5">0-1</span>`;
+  rows.forEach((r, k) => {
+    const row = `grid-row:${k + 2}`, seg = (x, cls) => `<i class="${cls}" style="width:${(x * 100).toFixed(1)}%"></i>`;
+    // the move's bar is outlined in its mark's colour (white without a mark)
+    const mk = r.cls === "this" && MARK[r.mark] ? ` style="--mc:var(--m-${r.mark.replace("_", "-")})"` : "";
+    g += `<span class="lb ${r.cls}" style="${row};grid-column:1">${esc(r.label)}</span>` +
+      `<span class="br ${r.cls}${r.wdl ? "" : " wait"}" style="${row};grid-column:2"><span class="cbar"${mk}>` +
+      (r.wdl ? seg(r.wdl[0], "w") + seg(r.wdl[1], "d") + seg(r.wdl[2], "b") : "") + `</span></span>` +
+      [0, 1, 2].map((i) => `<span class="nm ${r.cls}" style="${row};grid-column:${i + 3}">${n(r.wdl, i)}</span>`).join("");
+  });
+  // faint guides at the move's White|draw and draw|Black boundaries, through every row
+  const mw = rows[1].wdl;
+  if (mw) g += `<span class="guides" style="grid-row:2 / ${rows.length + 2};grid-column:2">` +
+    `<i style="left:${(mw[0] * 100).toFixed(1)}%"></i><i style="left:${((mw[0] + mw[1]) * 100).toFixed(1)}%"></i></span>`;
+  return h + `<div class="card-grid">${g}</div>`;
+}
+// A tapped arrow: its move in the position on the board.
 function arrowBubble(d) {
   const f = G.full[G.cur], white = G.curFen.split(" ")[1] === "w";
-  const mover = white ? f.white : f.black;
-  const t = G.curA && G.curA.toby, m = d.m;
-  let h = `<div class="bub-head"><b>${markBadge(m.mark)}${esc(ps(m.san))}</b> <span class="muted">${tx("ofPlayers", { p: pct(m.p), elo: mover.elo_eff })}</span></div>`;
-  if (t && t.final && m.wdl) h += wdlHtml(m.wdl, t.wdl, white);
-  if (MARK[m.mark] && m.mark !== "very_good" && m.mark !== "excellent" && m.drop != null)
-    h += `<div class="tagline">${esc(tx("markTag", { mark: MARK[m.mark], d: Math.round(m.drop * 100) }))}</div>`;
-  return h;
+  return moveCard(G.curA && G.curA.toby, d.m, white ? f.white : f.black);
 }
-// Tap on the piece that just moved (or its mark on the square): the played move against the best option the player
-// had, as the arrow bubble shows a candidate: Toby's expected scores of both, what the move gave away, and the
-// chances after it.
+// Tap on the piece that just moved (or its mark on the square): the played move, as the arrow it was in the position
+// before. Its chances: Toby's value of the played move (toby.played, from the next position), else its listed value,
+// else Toby's chances in the position after it.
 function playedBubble(f, ply) {
   const p = ply - 1, a = f.analysis[p], mv = f.moves[p];
   const t = a && a.fen === f.fens[p] && a.toby;
-  if (!t || !t.moves || !t.final) return null;
-  const white = p % 2 === 0, mover = white ? f.white : f.black;
-  const pl = playedMove(f, p) || { uci: mv.uci, san: mv.san };
-  const best = t.moves.filter((x) => x.es != null).reduce((b, x) => (!b || x.es > b.es ? x : b), null);
+  if (!t || !t.moves) return null;
+  const white = p % 2 === 0;
   const listed = t.moves.find((x) => x.uci === mv.uci);
-  const share = listed ? tx("ofPlayers", { p: pct(listed.p), elo: mover.elo_eff }) : esc(tx("pmOffList"));
-  const es = (x) => pct(x.es);
-  let h = `<div class="bub-head"><span class="muted">${esc(tx("pmTitle"))}</span> <b>${markBadge(pl.mark)}${esc(ps(mv.san))}</b> <span class="muted">${share}</span></div>`;
+  const pl = playedMove(f, p) || {};
   const now = f.analysis[ply] && f.analysis[ply].fen === f.fens[ply] && f.analysis[ply].toby;
-  if (pl.wdl) h += wdlHtml(pl.wdl, t.wdl, white);
-  else if (now && now.final) h += wdlHtml(now.wdl, t.wdl, white);
-  if (best && pl.es != null) {
-    if (best.uci === mv.uci) {
-      h += `<div class="cmp">${esc(tx("pmWasBest", { m: ps(mv.san), es: es(pl) }))}</div>`;
-      const next = t.moves.filter((x) => x.es != null && x.uci !== mv.uci).sort((x, y) => y.es - x.es)[0];
-      if (next) h += `<div class="cmp muted">${esc(tx("pmNext", { m: ps(next.san), es: es(next) }))}</div>`;
-    } else {
-      const d = Math.round((pl.drop != null ? pl.drop : best.es - pl.es) * 100);
-      h += `<div class="cmp">${markBadge(best.mark)}${esc(tx("pmBest", { m: ps(best.san), es: es(best) }))}</div>` +
-        `<div class="cmp">${esc(tx("pmPlayed", { m: ps(mv.san), es: es(pl), d }))}</div>`;
-    }
-  }
-  return h;
+  const wdl = pl.wdl || (listed && listed.wdl) || (now && now.final ? now.wdl : null);
+  const m = { uci: mv.uci, san: mv.san, p: listed ? listed.p : null, mark: pl.mark || (listed && listed.mark), wdl };
+  return moveCard(t, m, white ? f.white : f.black);
 }
 /* ---------- panel under the board: AI coach | Moves by rating ---------- */
 // Both are computed on request only, for the tab the viewer has open and the game position on the board, then kept
@@ -1052,22 +1070,6 @@ function byrFocusText(moves, fi, grid, colour) {
   }
   return `<b style="color:${colour}">${esc(ps(m.san))}</b> ` +
     esc(tx("byrFrom", { a: pct(m.ps[0]), r0: grid[0], b: pct(m.ps[last]), r1: grid[last] })) + `, ${esc(where)}`;
-}
-// Practical chances after a move: a small White / draw / Black bar and the change against the position now,
-// coloured from the point of view of the player making the move (green = better for them).
-function wdlHtml(after, now, whiteMoves) {
-  const seg = (x, cls) => `<i class="${cls}" style="width:${(x * 100).toFixed(1)}%"></i>`;
-  const cell = (label, i) => {
-    let delta = "";
-    if (now) {
-      const dv = Math.round((after[i] - now[i]) * 100);
-      const good = i === 1 ? 0 : (i === 0) === whiteMoves ? Math.sign(dv) : -Math.sign(dv);
-      if (dv) delta = ` <span class="dl ${good > 0 ? "up" : good < 0 ? "down" : ""}">${dv > 0 ? "+" : "−"}${Math.abs(dv)}</span>`;
-    }
-    return `<span class="c"><small>${label}</small> ${pct(after[i])}${delta}</span>`;
-  };
-  return `<div class="wdl"><div class="wdl-bar">${seg(after[0], "w")}${seg(after[1], "d")}${seg(after[2], "b")}</div>` +
-    `<div class="wdl-nums">${cell(esc(tx("white")), 0)}${cell(esc(tx("draw")), 1)}${cell(esc(tx("black")), 2)}</div></div>`;
 }
 // Arrows under a tap: all arrows ending on the tapped square, else the arrow whose shaft is nearest (board units).
 function sqCentre(sq) {

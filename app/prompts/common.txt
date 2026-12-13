@@ -4,7 +4,7 @@ You receive the facts of the position, already worked out: players' colours, rat
 
 How to read them:
 - Percentages of a move are how often players of this rating, with these clocks, choose it. They say how natural a move is, not how good it is: a common move can be a mistake and a rare move can be the best one.
-- Practical chances (White wins / draw / Black wins) are the likely result of this game between these two players with these clocks, taking the difficulty of the position into account. Marks (blunder, mistake, inaccuracy, very good, excellent) come from how much of these chances a move gives away or gains compared with the best option the player had.
+- Practical chances (White wins / draw / Black wins) are the likely result of this game between these two players with these clocks, taking the difficulty of the position into account. Marks (blunder, mistake, inaccuracy, very good, excellent) come from how much of these chances a move gives away or gains compared with the best move players at this level realistically play here (one at least 2% of them choose).
 - "With perfect play ..." appears only where the result with perfect play differs from the practical chances (a win that is hard to find, a lost position whose punishment is hard to find). Say it in words when it matters; otherwise the practical side is the story.
 - These numbers are for your understanding only; do not repeat them to the reader except a percentage that makes the point.
 

@@ -30,7 +30,7 @@ The code, the settings and these documents use these words in one sense each.
 | Position | The board after a given ply of a game; the unit of analysis. |
 | Practical chances | Win/draw/loss probabilities for these two players with these clocks (Toby). |
 | Expected score | Wins plus half the draws for the player to move. |
-| Drop | Expected score a move gives away compared with the best option the player had. |
+| Drop | Expected score a move gives away compared with the best likely move (chosen by at least 2% of players at this level). |
 | Job | One position (or one "moves by rating" curve) waiting for a Toby process. |
 
 ## Components
@@ -132,7 +132,8 @@ chances for these two players with these clocks (Toby), never by Stockfish's eva
 - **A move's value** is the expected score (wins plus half the draws) of the player to move after it, from Toby's
   per-move W/D/L in its deepened block. A played move Toby did not list gets Toby's chances in the position after it
   (`after: true`).
-- **The best option** B is the listed move with the highest value.
+- **The best option** B is the best likely move: the listed move with the highest value among those chosen by at least
+  `BEST_MIN_P` (2%) of players at this level, and the likeliest move.
 - **Marks** (`constants.MARKS`): ?!, ?, ?? when a move gives away at least 5, 10, 15 points of expected score against
   B (the thresholds Lichess uses on its winning-chances scale). A move most players of this rating choose is marked
   too if it throws chances away; one that hardly changes the practical result is not. From half-move `PRAISE_MIN_PLY`
@@ -147,9 +148,10 @@ chances for these two players with these clocks (Toby), never by Stockfish's eva
   the tap area does not depend on the width. A move Toby does not list (picked in the "moves by rating" graph) is a
   dashed grey arrow.
 - **Bubbles** show Toby's numbers only, nothing is computed for them. A tapped arrow: the move, how many players at
-  this level choose it, and (deepened block) the chances after it and its mark. The piece that just moved (or its
-  badge): the played move against B, both expected scores, what it gave away and the chances after it. The bar: the
-  chances and the chance of a mistake.
+  this level choose it (`<1%` for a played move Toby did not list) and its mark, then a table of chances in White's
+  view (1-0, ½-½, 0-1) with a bar per row: the position before the move, the move, and B (left out when the move is
+  B; the move's row is then labelled "Best"). No sentences. The piece that just moved (or its badge) opens the same
+  card as the arrow of that move in the position before it. The bar: the chances and the chance of a mistake.
 
 Toby's printed "score cp" is its own W/D/L turned into centipawns, not a Stockfish value (Toby's source,
 `toby_uci.py` `q_to_cp`), so it is not used. Toby's internal Stockfish only shapes the move probabilities; a move's

@@ -43,6 +43,15 @@ def test_first_block_shows_the_arrows_and_their_probabilities_only():
                                            {"uci": "f2f3", "san": "f3", "p": 0.05}]}
 
 
+def test_best_option_is_a_likely_move():
+    # f3 scores most, but fewer than BEST_MIN_P of players choose it: marks are measured against e4, not f3
+    block = [l.replace("f2f3 san f3 prob 0.05 maia 0.15 wdl 200 300 500 es 0.350",
+                       "f2f3 san f3 prob 0.01 maia 0.15 wdl 500 300 200 es 0.700") for l in BLOCK]
+    s = toby_summary(parse_block(block), white_to_move=True)
+    e4, f3 = s["moves"][0], next(m for m in s["moves"] if m["uci"] == "f2f3")
+    assert e4["drop"] == 0 and "mark" not in e4 and f3["drop"] < 0
+
+
 def test_very_good_and_excellent_from_the_gain_over_the_average():
     def summary(es):
         block = [l.replace("f2f3 san f3 prob 0.05 maia 0.15 wdl 200 300 500 es 0.350",

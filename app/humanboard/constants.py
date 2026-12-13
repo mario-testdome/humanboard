@@ -30,7 +30,7 @@ RECLOCK_SHARE = 0.10
 TEXT_STALE = 0.05
 
 # ---- marks and arrows (grading.py) -----------------------------------------------------------------------------
-# ?! ? ?? for a move giving away at least these shares of the expected score against the best option; ! and !! for
+# ?! ? ?? for a move giving away at least these shares of the expected score against the best likely move; ! and !! for
 # a move within MARKS[0] of the best option that scores PRAISE[0] / PRAISE[1] more than the position's average, from
 # half-move PRAISE_MIN_PLY on (early on a good move is usually just preparation)
 MARKS = (0.05, 0.10, 0.15)
@@ -38,6 +38,7 @@ PRAISE = (0.05, 0.10)
 PRAISE_MIN_PLY = 12
 ARROWS = 3              # arrows: the likeliest moves with p >= ARROW_MIN_P, at most this many (plus ! and !! moves)
 ARROW_MIN_P = 0.02
+BEST_MIN_P = ARROW_MIN_P  # the best move a mark is measured against is one at least this many players choose (or the likeliest)
 MINEFIELD_GLOW = 0.25   # a red glow round the board when this much probability is on ? and ?? moves
 MAX_MOVES_SENT = 8      # Toby's moves sent per position
 

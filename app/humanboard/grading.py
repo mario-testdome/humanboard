@@ -67,9 +67,12 @@ def _items(res):
 
 
 def best_option(res):
-    """B: the best option the mover had, the listed move with the highest value (es). The marks of all moves are
-    measured against it."""
-    return max((m for m in res["moves"] if m.get("es") is not None), key=lambda m: m["es"], default=None)
+    """B: the best likely move, the listed move with the highest value (es) among those chosen by at least
+    BEST_MIN_P of players at this level, and the likeliest move (so a B always exists). A move almost nobody of this
+    rating finds is not held against the player (Mario, 13. 12. 2026). The marks of all moves are measured against it."""
+    ms = res["moves"]  # sorted by p, likeliest first
+    cand = [m for i, m in enumerate(ms) if m.get("es") is not None and (i == 0 or m["p"] >= C.BEST_MIN_P)]
+    return max(cand, key=lambda m: m["es"], default=None)
 
 
 def average(res):
@@ -83,7 +86,7 @@ def grade(res, white_to_move, ply=None):
     """Marks, arrow classes and minefield of a position's moves, on the scale of practical chances (what players
     of these ratings, with these clocks, score after the move).
 
-    As the player's coach would in a post-game analysis, a move is compared with the best option B (best_option):
+    As the player's coach would in a post-game analysis, a move is compared with the best likely move B (best_option):
     drop = es(B) - es(m) gives ?! / ? / ?? at MARKS, so a move most players of this rating choose is still marked when
     it throws chances away. A move with drop < MARKS[0] that scores PRAISE[0] / PRAISE[1] more than the position's
     average (what players of this rating score here) gets ! / !!, from half-move PRAISE_MIN_PLY on.

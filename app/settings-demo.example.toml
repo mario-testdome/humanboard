@@ -1,5 +1,5 @@
 # Example settings of a demo server (what the setup wizard writes when you choose the demo): the New Zagreb
-# Classic 2026 games in app/demo replayed in a loop, with their analysis and AI coach texts ready in the pack.
+# Classic 2026 games in app/demo replayed in a loop, with Toby's analysis and graphs ready in the pack.
 # Copy it to settings.toml (or run bash setup.sh) and start with sudo bash deploy/docker-server.sh, or bash run.sh locally.
 # Lines starting with # are explanations. Text goes in quotes.
 
@@ -32,8 +32,8 @@ embedded_in = ""
 source_code = ""
 
 [ai_coach]
-# "on" or "off". The coach texts of the demo positions are in the pack, so the demo needs no key and
-# writes nothing
+# "on" or "off" (default "off"). The pack has no coach texts: with "on" the demo writes them live,
+# which needs a key and costs money
 enabled = "off"
 # OpenAI or Azure OpenAI address; the API key is in secrets.env, not here
 service = ""

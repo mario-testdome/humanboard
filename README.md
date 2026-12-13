@@ -12,7 +12,7 @@ For every position of every game it shows, from **Toby 2**, a human-like engine:
 - the practical chances of a White win, a draw or a Black win;
 - the chance that the player to move goes wrong now (a red glow around the board);
 - **marks on moves**, one colour each everywhere (on the arrow, on the square after the move, in the move list):
-  ?? / ? / ?! for how much of the practical chances a move gives away compared with the best option the player had,
+  ?? / ? / ?! for how much of the practical chances a move gives away compared with the best move players of this rating play there (chosen by at least 2% of them),
   as their coach would see it after the game; ! and !! for a move that keeps the chances and scores clearly more than
   players of that rating usually manage there; a grey arrow is a good move. Tap an arrow, or the piece that just
   moved, for its numbers.

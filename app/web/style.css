@@ -113,15 +113,22 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .state .vari-line .vm.cur { background: var(--ink); color: #fff; }
 .state .link { color: var(--red); font-weight: 700; text-decoration: underline; font-size: 12px; margin-left: 6px; }
 .bubble { position: absolute; z-index: 20; background: rgba(34, 34, 34, .78); color: #fff; font-size: 13px; padding: 8px 10px; border-radius: 8px; max-width: 230px; line-height: 1.35; pointer-events: none; }
-.bubble { max-width: 280px; }
-.bubble .wdl { margin-top: 6px; }
-.bubble .wdl-bar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; background: #555; box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); }
-.bubble .wdl-bar i { display: block; height: 100%; }
-.bubble .wdl-bar .w { background: #fafafa; } .bubble .wdl-bar .d { background: #9a9a9a; } .bubble .wdl-bar .b { background: #111; box-shadow: inset 0 0 0 1px #666; }
-.bubble .wdl-nums { display: flex; justify-content: space-between; gap: 8px; margin-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.bubble .wdl-nums small { color: rgba(255, 255, 255, .6); font-size: 11px; }
-.bubble .dl { font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, .7); }
-.bubble .dl.up { color: #6fd36f; } .bubble .dl.down { color: #ff7b7b; }
+.bubble { max-width: min(340px, calc(100vw - 24px)); }
+/* move card: label | bar | 1-0 ½-½ 0-1, one row each for the position before, the move and the best likely move */
+.bubble .card-grid { display: grid; grid-template-columns: auto minmax(64px, 1fr) repeat(3, 2.1em); column-gap: 6px; row-gap: 3px; align-items: center; margin-top: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 250px; }
+.bubble .card-grid .hd { font-size: 10px; color: rgba(255, 255, 255, .6); text-align: right; }
+.bubble .card-grid .lb { font-size: 12px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.bubble .card-grid .nm { font-size: 12px; text-align: right; }
+.bubble .card-grid .dim { opacity: .62; }
+.bubble .card-grid .this { font-weight: 700; }
+.bubble .card-grid .br { position: relative; }
+.bubble .card-grid .cbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #555; box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); }
+.bubble .card-grid .this .cbar { height: 10px; box-shadow: 0 0 0 2px var(--mc, #fff); }
+.bubble .card-grid .wait .cbar { background: rgba(255, 255, 255, .18); box-shadow: none; }
+.bubble .card-grid .cbar i { display: block; height: 100%; }
+.bubble .card-grid .cbar .w { background: #fafafa; } .bubble .card-grid .cbar .d { background: #9a9a9a; } .bubble .card-grid .cbar .b { background: #111; }
+.bubble .card-grid .guides { position: relative; align-self: stretch; pointer-events: none; }
+.bubble .card-grid .guides i { position: absolute; top: -2px; bottom: -2px; border-left: 1px dashed rgba(255, 255, 255, .45); }
 .bubble .bub-sep { border: 0; border-top: 1px solid rgba(255, 255, 255, .25); margin: 6px 0; }
 .controls { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 2px 8px 0; }
 .controls .icon { height: 32px; min-width: 44px; font-size: 20px; }
@@ -270,8 +277,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 @media (orientation: landscape) and (max-height: 540px) { .howto { max-width: none; margin: 12px 10px 0; } }
 
 .bubble .muted { opacity: .7; }
-.bubble .cmp { margin-top: 4px; font-size: 12px; }
-.bubble .cmp b { font-size: 12px; }
 /* credits: Toby attribution on its own line, the rest as a dot-separated row */
 .credits { text-align: center; line-height: 1.6; }
 .credits p { margin: 0; }
@@ -285,7 +290,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .byr-sub .info { font-size: 14px; line-height: 1; color: var(--muted); padding: 2px 4px; border-radius: 50%; }
 .byr-sub .info.on { color: var(--ink); }
 .byr-info { font-size: 12.5px; line-height: 1.45; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 4px 0 2px; }
-.bubble .tagline { margin-top: 4px; font-size: 12px; opacity: .85; }
 .byr-svg { width: 100%; height: auto; display: block; margin-top: 4px; cursor: crosshair; touch-action: manipulation; }
 .byr-grid { stroke: #eee; stroke-width: 1; }
 .byr-ax { font-size: 12px; fill: #888; }
